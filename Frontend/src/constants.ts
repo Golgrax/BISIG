@@ -1,20 +1,48 @@
-export const DESIGN_STYLES = [
-  { name: 'Modern Dark', mode: 'Dark', active: true },
-  { name: 'Neo Brutalism', mode: 'Light' },
-  { name: 'Swiss Minimalist', mode: 'Light' },
-  { name: 'Cyberpunk', mode: 'Dark' },
-  { name: 'Terminal', mode: 'Dark' },
-];
-
 export const TEAM_MEMBERS = [
-  { name: 'Bughaw, Karl Benjamin', role: 'Lead Developer', image: '/karl.jpg' },
-  { name: 'Sanchez, Lennon', role: 'AI Researcher', image: '/lennon.png' },
-  { name: 'Azuela, Benz', role: 'UI/UX Designer', image: '/benz.png' },
-  { name: 'Habitan, Suzanne', role: 'UI/UX Designer', image: '/suzanne.png' }
+  {
+    name: 'Bughaw, Karl Benjamin',
+    displayName: 'Karl Benjamin Bughaw',
+    role: 'Lead Developer',
+    focus: 'Unified Go gateway, FastAPI translation backend, Express auth & VM orchestration',
+    image: '/karl.jpg',
+  },
+  {
+    name: 'Sanchez, Lennon',
+    displayName: 'John Lennon Sanchez',
+    role: 'AI Researcher',
+    focus: 'MediaPipe Holistic landmark pipeline, Qwen2-VL matching & wrist-motion gating',
+    image: '/lennon.png',
+  },
+  {
+    name: 'Azuela, Benz',
+    displayName: 'Benz Robinson Azuela',
+    role: 'UI/UX Designer',
+    focus: 'Interface architecture, canvas skeleton overlay & accessibility controls',
+    image: '/benz.png',
+  },
+  {
+    name: 'Habitan, Suzanne',
+    displayName: 'Suzanne Hyacinth Habitan',
+    role: 'UI/UX Designer',
+    focus: 'FSL dictionary taxonomy, responsive layouts & verification workflows',
+    image: '/suzanne.png',
+  },
 ];
 
 export const FEATURES = [
-  { id: 'realtime', title: 'Real-time', description: 'Under 750ms latency.' },
-  { id: 'privacy', title: 'Privacy', description: 'On-device pose processing.' },
-  { id: 'localized', title: 'Localized', description: 'FSL trained models.' },
+  {
+    id: 'bidirectional',
+    title: 'Bidirectional pipeline',
+    description: 'Text-to-Sign pose generation paired with webcam Sign-to-Text recognition.',
+  },
+  {
+    id: 'privacy',
+    title: 'On-device landmarks',
+    description: 'MediaPipe extracts 543 body, hand, and face coordinates directly in your browser.',
+  },
+  {
+    id: 'localized',
+    title: 'FSL & ASL coverage',
+    description: '9,814 indexed Filipino Sign Language entries with smart ASL fallback.',
+  },
 ];
