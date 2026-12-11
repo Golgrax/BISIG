@@ -403,11 +403,11 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
               >
                 <div className="dict-thumb" style={{ position: "relative", background: "var(--bg-alt)" }}>
                   <video
-                    src={`/videos/${encodeURIComponent(item.word)}.mp4`}
+                    src={`/videos/${encodeURIComponent(item.word)}.mp4#t=0.5`}
                     muted
                     loop
                     playsInline
-                    preload="metadata"
+                    preload="auto"
                     style={{ opacity: loadedThumbIds.has(item.id) ? 1 : 0, transition: "opacity 0.35s ease" }}
                     onLoadedData={() =>
                       setLoadedThumbIds((prev) => {
@@ -421,7 +421,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                     onMouseOut={(e) => {
                       const v = e.target as HTMLVideoElement;
                       v.pause();
-                      v.currentTime = 0;
+                      v.currentTime = 0.5;
                     }}
                   />
                   {!loadedThumbIds.has(item.id) && (
