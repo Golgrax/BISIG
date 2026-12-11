@@ -41,7 +41,7 @@ All dataset browsing, Text-to-Sign generation, and Sign-to-Text camera recogniti
 - **FSL Dictionary.** Filter `9,814` indexed signs across 11 categories (`Greetings`, `People`, `Food`, `Numbers`, `Places`, `Casual`, `Time`, `Family`, `Fun`, `Medical`, and `General`), bookmark favorites locally, and verify unreviewed clips.
 - **Deep-linked Share panel.** Copy direct `.mp4` video URLs, `?sign=<word>` dictionary post links, pre-filled captions for social posts and reels, or editable `mailto:` email drafts.
 - **User dashboard & moderation.** SQLite-backed accounts record translation history (`10 pts`), dictionary reviews (`50 pts`), and pending submissions reviewed in the Admin moderation queue.
-- **Sign-Link Directory & research view.** Lists interpreter/establishment registries, trusted external sign learning resources, system architecture summaries, and the downloadable thesis paper ([`Frontend/public/public.pdf`](Frontend/public/public.pdf)).
+- **Sign-Link Directory & research view.** Lists interpreter/establishment registries, trusted external sign learning resources, system architecture summaries, and the downloadable complete thesis manuscript (Chapters 1–5 & Appendices at [`Frontend/public/public.pdf`](Frontend/public/public.pdf) and [`Frontend/public/CHAPTER 1-5 BISIG.docx`](Frontend/public/CHAPTER%201-5%20BISIG.docx)).
 - **Theme sync & accessibility.** Automatically follows the browser's light/dark preference (`System`, `Light`, `Dark`) and includes a persistent accessibility panel for font scaling, high contrast, underlined links, system UI font, and reduced motion.
 
 <table>
@@ -165,7 +165,7 @@ BISIG/
 │   │   ├── data/          fsl_dictionary.json (9,814 signs) & verified_signs.json
 │   │   └── constants.ts   Team profiles & core capability metadata
 │   ├── server/            index.js (Express + SQLite auth, history & moderation API)
-│   ├── public/            Static assets, team portraits & thesis PDF (public.pdf)
+│   ├── public/            Static assets, portraits & complete thesis (public.pdf, CHAPTER 1-5 BISIG.docx)
 │   └── vite.config.ts     Dev server and backend reverse-proxy configuration
 ├── Backend-API/           FastAPI Text-to-Sign engine, WebSocket stream & skeleton extractor
 ├── sign_to_text/backend/  FastAPI Sign-to-Text WebSocket recognizer & QwenMatcher
@@ -187,7 +187,7 @@ BISIG/
 
 - **FSL Dataset**: Sign video resources curated with reference to **Iglesia ni Cristo** FSL materials and hosted at [`Golgrax/bisig-fsl-dataset`](https://huggingface.co/datasets/Golgrax/bisig-fsl-dataset).
 - **ASL Dataset**: Reference ASL clips sourced from **Pocket Sign ASL** ([`pocketsign.org`](https://www.pocketsign.org/)).
-- **Thesis paper**: Included locally at [`Frontend/public/public.pdf`](Frontend/public/public.pdf).
+- **Thesis paper**: Full Chapters 1–5 and Appendices included locally at [`Frontend/public/public.pdf`](Frontend/public/public.pdf) (DOCX source at [`Frontend/public/CHAPTER 1-5 BISIG.docx`](Frontend/public/CHAPTER%201-5%20BISIG.docx)).
 
 ## License
 
