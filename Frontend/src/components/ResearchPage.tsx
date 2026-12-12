@@ -83,7 +83,7 @@ const ResearchPage: React.FC = () => (
           }}
         >
           <div>
-            <div className="mono num" style={{ fontSize: 20, fontWeight: 600, color: "var(--green-ink)" }}>
+            <div className="mono num" style={{ fontSize: 20, fontWeight: 600, color: "var(--accent-ink)" }}>
               1.53M
             </div>
             <div style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>
@@ -91,7 +91,7 @@ const ResearchPage: React.FC = () => (
             </div>
           </div>
           <div>
-            <div className="mono num" style={{ fontSize: 20, fontWeight: 600, color: "var(--green-ink)" }}>
+            <div className="mono num" style={{ fontSize: 20, fontWeight: 600, color: "var(--accent-ink)" }}>
               9,814
             </div>
             <div style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>
@@ -132,7 +132,7 @@ const ResearchPage: React.FC = () => (
               )}
             </div>
             <h3 style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>{m.displayName}</h3>
-            <p style={{ fontSize: "var(--text-xs)", fontWeight: 500, color: "var(--green-ink)", marginTop: 4 }}>
+            <p style={{ fontSize: "var(--text-xs)", fontWeight: 500, color: "var(--accent-ink)", marginTop: 4 }}>
               {m.role}
             </p>
             <p style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)", marginTop: 8, lineHeight: 1.5 }}>

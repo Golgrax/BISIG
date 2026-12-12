@@ -71,9 +71,9 @@
 }
 
 .tr-step.is-done .tr-step__num {
-  background: var(--green);
-  border-color: var(--green);
-  color: var(--green-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .tr-step.is-current {
@@ -82,9 +82,9 @@
 }
 
 .tr-step.is-current .tr-step__num {
-  border-color: var(--green);
-  color: var(--green-ink);
-  background: var(--green-soft);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
 }
 
 .tr-step__sep {
@@ -136,7 +136,7 @@
 }
 
 .tr-composer:focus-within {
-  border-color: var(--green);
+  border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--ring);
 }
 
@@ -146,9 +146,9 @@
   gap: 6px;
   padding: 4px 10px;
   border-radius: 8px;
-  background: var(--green-soft);
-  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
-  color: var(--green-ink);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent-ink);
   font-size: var(--text-sm);
   font-weight: 600;
 }
@@ -159,12 +159,12 @@
   width: 18px;
   height: 18px;
   border-radius: 4px;
-  color: var(--green-ink);
+  color: var(--accent-ink);
   transition: background-color 0.14s var(--ease);
 }
 
 .tr-token__x:hover {
-  background: color-mix(in srgb, var(--green) 16%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .tr-word {
@@ -340,8 +340,8 @@
 }
 
 .s2t-transcript-item.is-latest {
-  background: var(--green-soft);
-  border-color: color-mix(in srgb, var(--green) 35%, transparent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 /* ── Dictionary Grid ───────────────────────────────────────────────────── */
@@ -531,7 +531,7 @@
   border-radius: 12px;
   pointer-events: none;
   box-shadow: 0 0 0 9999px rgba(12, 14, 13, 0.52);
-  outline: 2px solid var(--green);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 

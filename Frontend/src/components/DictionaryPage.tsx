@@ -517,7 +517,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
                     {isVerified ? (
                       <span title="Verified sign">
-                        <CheckCircle2 size={15} style={{ color: "var(--green-ink)" }} aria-label="Verified sign" />
+                        <CheckCircle2 size={15} style={{ color: "var(--success)" }} aria-label="Verified sign" />
                       </span>
                     ) : (
                       <span title="Pending verification">

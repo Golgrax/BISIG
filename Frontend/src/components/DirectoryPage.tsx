@@ -60,7 +60,7 @@ const DirectoryPage: React.FC = () => {
       <div className="grid-2" style={{ marginBottom: 48 }}>
         <div className="card" style={{ padding: 24 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-            <Users size={18} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+            <Users size={18} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
             <h2 style={{ fontSize: "var(--text-lg)", fontWeight: 600 }}>FSL Interpreters</h2>
           </div>
 
@@ -83,7 +83,7 @@ const DirectoryPage: React.FC = () => {
 
         <div className="card" style={{ padding: 24 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
-            <MapPin size={18} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+            <MapPin size={18} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
             <h2 style={{ fontSize: "var(--text-lg)", fontWeight: 600 }}>Inclusive Spaces</h2>
           </div>
 
@@ -107,7 +107,7 @@ const DirectoryPage: React.FC = () => {
 
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 32 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
-          <Globe size={20} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+          <Globe size={20} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
           <h2 style={{ fontSize: "var(--text-xl)", fontWeight: 600 }}>Trusted external sign language resources</h2>
         </div>
 

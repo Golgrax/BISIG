@@ -1,13 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Activity,
   ArrowRight,
   BookOpen,
   Camera,
-  CheckCircle2,
   FileText,
-  Layers,
+  Languages,
   Pause,
   Play,
   RefreshCw,
@@ -20,6 +18,7 @@ import type { PageId } from './Navbar';
 const DICTIONARY_TOTAL = 9814;
 const DEFAULT_VERIFIED_COUNT = 9737;
 const DICTIONARY_CATEGORIES = [
+  { name: 'General', count: 9006 },
   { name: 'Greetings', count: 221 },
   { name: 'People', count: 131 },
   { name: 'Food', count: 96 },
@@ -30,7 +29,6 @@ const DICTIONARY_CATEGORIES = [
   { name: 'Family', count: 39 },
   { name: 'Fun', count: 33 },
   { name: 'Medical', count: 24 },
-  { name: 'General', count: 9006 },
 ];
 
 export interface TranslatorPrefill {
@@ -46,6 +44,8 @@ interface LandingPageProps {
   onOpenDictionary: (category?: string) => void;
   onNavigate: (page: PageId) => void;
 }
+
+const CAPABILITIES = ['text-to-sign', 'sign-to-text', 'pose blending', 'FSL dictionary'];
 
 const SAMPLE_SIGNS = [
   { word: 'good morning', category: 'Greetings', note: 'Two-sign polite greeting' },
@@ -85,6 +85,60 @@ const FAQS = [
   },
 ];
 
+const RollingWord: React.FC<{ index: number }> = ({ index }) => {
+  const refs = useRef<(HTMLSpanElement | null)[]>([]);
+  const [width, setWidth] = useState<number>();
+
+  useLayoutEffect(() => {
+    const el = refs.current[index % CAPABILITIES.length];
+    if (el) setWidth(el.getBoundingClientRect().width);
+  }, [index]);
+
+  return (
+    <span className="lp-roll" style={{ width }} aria-hidden="true">
+      <span
+        className="lp-roll__track"
+        style={{ transform: `translateY(-${(index % CAPABILITIES.length) * 1.5}em)` }}
+      >
+        {CAPABILITIES.map((word, i) => (
+          <span
+            key={word}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+          >
+            {word}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+};
+
+const Band: React.FC<{
+  id?: string;
+  className?: string;
+  railClassName?: string;
+  label?: string;
+  children: React.ReactNode;
+}> = ({ id, className = '', railClassName = '', label, children }) => (
+  <section id={id} className={`lp-band ${className}`} aria-label={label}>
+    <div className={`lp-rail ${railClassName}`}>
+      {children}
+      <i className="lp-px lp-px--l" aria-hidden="true" />
+      <i className="lp-px lp-px--r" aria-hidden="true" />
+    </div>
+  </section>
+);
+
+const Spacer: React.FC = () => (
+  <div className="lp-band" aria-hidden="true">
+    <div className="lp-rail">
+      <div className="lp-spacer" />
+    </div>
+  </div>
+);
+
 const LandingPage: React.FC<LandingPageProps> = ({
   onOpenTranslator,
   onOpenDictionary,
@@ -92,6 +146,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  const [capIdx, setCapIdx] = useState(0);
   const [verifiedCount, setVerifiedCount] = useState<number>(DEFAULT_VERIFIED_COUNT);
   const [totalCount, setTotalCount] = useState<number>(DICTIONARY_TOTAL);
 
@@ -112,32 +167,40 @@ const LandingPage: React.FC<LandingPageProps> = ({
       active = false;
     };
   }, []);
-
   const [sampleIdx, setSampleIdx] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [firstVideoLoaded, setFirstVideoLoaded] = useState(false);
   const [failedWords, setFailedWords] = useState<Set<string>>(() => new Set());
 
+  // Interactive "How it works" workbench state
   const [pipelineTab, setPipelineTab] = useState<'t2s' | 's2t'>('t2s');
   const [phraseIdx, setPhraseIdx] = useState(0);
   const [wbLang, setWbLang] = useState<'fsl' | 'asl'>('fsl');
   const [wbMode, setWbMode] = useState<'mixed' | 'pure'>('mixed');
   const [wbFormat, setWbFormat] = useState<'skeleton' | 'video' | 'full_skeleton_video'>('skeleton');
 
+  // Interactive stepper state
   const [walkStep, setWalkStep] = useState(0);
+
+  // FAQ state
   const [openFaqs, setOpenFaqs] = useState<Set<string>>(() => new Set([FAQS[0].q]));
+
+  const categories = DICTIONARY_CATEGORIES;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCapIdx((i) => (i + 1) % CAPABILITIES.length);
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const currentSample = SAMPLE_SIGNS[sampleIdx];
   const nextSample = SAMPLE_SIGNS[(sampleIdx + 1) % SAMPLE_SIGNS.length];
   const currentPhrase = WORKBENCH_PHRASES[phraseIdx];
 
-  const selectSample = (idx: number) => {
-    setIsPaused(false);
-    setSampleIdx(idx % SAMPLE_SIGNS.length);
-  };
-
   const advanceSample = () => {
-    selectSample(sampleIdx + 1);
+    setIsPaused(false);
+    setSampleIdx((i) => (i + 1) % SAMPLE_SIGNS.length);
   };
 
   const markVideoFailed = (word: string) => {
@@ -162,56 +225,46 @@ const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   return (
-    <div className="bsg-home">
-      {/* ══ Hero Workspace Preview ═════════════════════════════════════════ */}
-      <section className="bsg-hero" aria-label="Introduction">
-        <div className="bsg-container">
-          <div className="bsg-hero__grid">
-            <div className="bsg-hero__copy">
-              <p className="eyebrow" style={{ color: 'var(--green-ink)' }}>
-                Filipino Sign Language &amp; Speech
-              </p>
+    <div className="lp-page">
+      {/* ══ Hero ══════════════════════════════════════════════════════════ */}
+      <Band className="lp-band--hero" railClassName="lp-hero" label="Introduction">
+        <div className="lp-hs">
+          <div className="lp-hs__grain" aria-hidden="true" />
 
-              <h1 className="bsg-hero__title">
+          <div className="lp-hs__split">
+            <div className="lp-hs__copy">
+              <p className="eyebrow">Filipino Sign Language &amp; Speech</p>
+
+              <h1 className="lp-hs__title">
                 Signs to Speech,{' '}
-                <em className="bsg-hero__accent">Bridged.</em>
+                <em className="lp-shiny">
+                  Bridged.
+                  <svg viewBox="0 0 600 20" preserveAspectRatio="none" aria-hidden="true">
+                    <path d="M4 14 C 150 2, 300 4, 596 10" />
+                  </svg>
+                </em>
               </h1>
 
-              <p className="bsg-hero__lede">
-                A bidirectional sign language translator in your browser — convert typed or spoken phrases into 30 FPS pose sequences, or recognize webcam signs into live text.
+              <p className="lp-hs__lede">
+                A bidirectional sign language translator with <RollingWord index={capIdx} />
+                <span className="sr-only">{CAPABILITIES[capIdx]}</span> in your browser.
               </p>
 
-              {/* Synced interactive phrase selector */}
-              <div className="bsg-try" role="region" aria-label="Quick sign preview">
-                <div className="bsg-try__top">
-                  <span className="eyebrow">Quick preview phrase</span>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
-                    {currentSample.category} · FSL
+              <div className="lp-ask" role="region" aria-label="Quick phrase translator">
+                <div className="lp-ask__phrase">
+                  <Languages size={17} style={{ color: 'var(--accent-ink)', flexShrink: 0 }} aria-hidden="true" />
+                  <span className="lp-ask__txt">
+                    “{currentSample.label || currentSample.word}”
                   </span>
                 </div>
-
-                <div className="bsg-try__chips">
-                  {SAMPLE_SIGNS.map((item, idx) => {
-                    const label = item.label || item.word;
-                    const active = idx === sampleIdx;
-                    return (
-                      <button
-                        key={item.word}
-                        type="button"
-                        aria-pressed={active}
-                        className={`bsg-chip${active ? ' is-active' : ''}`}
-                        onClick={() => selectSample(idx)}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="bsg-try__bottom">
-                  <span style={{ fontSize: 'var(--text-sm)', fontWeight: 500, color: 'var(--fg)' }}>
-                    Previewing “{currentSample.label || currentSample.word}”
-                  </span>
+                <div className="lp-ask__btns">
+                  <button
+                    type="button"
+                    className="lp-ask__go"
+                    onClick={advanceSample}
+                  >
+                    Next sign
+                  </button>
                   <button
                     type="button"
                     className="btn btn-primary btn-sm"
@@ -224,12 +277,12 @@ const LandingPage: React.FC<LandingPageProps> = ({
                       })
                     }
                   >
-                    Translate phrase <ArrowRight size={14} aria-hidden="true" />
+                    Translate <ArrowRight size={14} aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              <div className="bsg-hero__actions">
+              <div className="lp-hs__actions">
                 <button
                   type="button"
                   onClick={() => onOpenTranslator({ tab: 't2s' })}
@@ -254,9 +307,9 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            {/* Right: Studio Sign Clip Inspector */}
-            <div className="bsg-studio">
-              <div className="bsg-studio__head">
+            {/* Right: Framed sign clip player with buffered preloading & smooth crossfade */}
+            <div className="lp-hero-frame">
+              <div className="lp-hero-frame__head">
                 <span className="badge badge-sage">{currentSample.category}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <button
@@ -279,8 +332,8 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
 
-              <div className="bsg-studio__media">
-                {/* Metadata-only preloader for next sign so playback stays smooth without high VRAM */}
+              <div className="lp-hero-frame__media">
+                {/* Preload upcoming sign video metadata cleanly without buffering full streams concurrently */}
                 <video
                   src={`/videos/${encodeURIComponent(nextSample.word)}.mp4`}
                   preload="metadata"
@@ -296,8 +349,8 @@ const LandingPage: React.FC<LandingPageProps> = ({
                     initial={{ opacity: 0, scale: 1.02 }}
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.99 }}
-                    transition={{ duration: 0.42, ease: 'easeOut' }}
-                    className="bsg-studio__layer"
+                    transition={{ duration: 0.45, ease: 'easeOut' }}
+                    className="lp-hero-frame__layer"
                   >
                     {failedWords.has(currentSample.word) ? (
                       <div
@@ -319,7 +372,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                           “{currentSample.label || currentSample.word}”
                         </div>
                         <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', maxWidth: 260 }}>
-                          Video preview offline. Open Skeleton mode in the Translator to render this sign directly.
+                          Video stream offline. Open Skeleton mode in the Translator to render this sign directly.
                         </p>
                       </div>
                     ) : (
@@ -353,7 +406,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                           muted
                           playsInline
                           preload="auto"
-                          style={{ opacity: firstVideoLoaded ? 1 : 0, transition: 'opacity 0.42s ease' }}
+                          style={{ opacity: firstVideoLoaded ? 1 : 0, transition: 'opacity 0.45s ease' }}
                           onLoadedData={(e) => {
                             (e.currentTarget as HTMLVideoElement).playbackRate = 0.85;
                             setFirstVideoLoaded(true);
@@ -367,14 +420,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 </AnimatePresence>
               </div>
 
-              <div className="bsg-studio__foot">
+              <div className="lp-hero-frame__foot">
                 <div>
-                  <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--fg)' }}>
-                    {currentSample.label || currentSample.word}
-                  </div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                    {currentSample.note}
-                  </div>
+                  <div className="lp-hero-frame__word">{currentSample.label || currentSample.word}</div>
+                  <div className="lp-hero-frame__cat">{currentSample.note}</div>
                 </div>
                 <button
                   type="button"
@@ -387,510 +436,503 @@ const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          {/* Clickable Category Filter Index */}
-          <div className="bsg-cats" aria-label="Dictionary categories">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <span className="eyebrow">Explore dictionary categories</span>
-              <button
-                type="button"
-                style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--green-ink)' }}
-                onClick={() => onOpenDictionary('All')}
-              >
-                View all {totalCount.toLocaleString()} signs →
-              </button>
-            </div>
-            <div className="bsg-cats__row">
-              {DICTIONARY_CATEGORIES.map((c) => (
+          {/* Clickable Dictionary Categories Marquee */}
+          <div className="lp-hs__strip" aria-label="Dictionary categories">
+            <div>
+              {[...categories, ...categories].map((c, idx) => (
                 <button
-                  key={c.name}
+                  key={`${c.name}-${idx}`}
                   type="button"
-                  className="bsg-cat-pill"
+                  tabIndex={idx >= categories.length ? -1 : 0}
+                  aria-hidden={idx >= categories.length || undefined}
                   onClick={() => onOpenDictionary(c.name)}
                 >
-                  {c.name}
-                  <span>{c.count.toLocaleString()}</span>
+                  {c.name} ({c.count})
                 </button>
               ))}
             </div>
           </div>
         </div>
-      </section>
+      </Band>
 
-      {/* ══ Dataset & Pipeline Specs (TiltCard Metrics) ════════════════════ */}
-      <section className="bsg-section bsg-section--alt" aria-label="BISIG dataset and pipeline specifications">
-        <div className="bsg-container">
-          <div className="bsg-stats">
-            <TiltCard className="bsg-stat">
-              <div className="bsg-stat__h">
-                <span>Indexed FSL signs</span>
-                <BookOpen aria-hidden="true" />
-              </div>
-              <b>{totalCount.toLocaleString()}</b>
-              <small>Searchable across 11 topical categories</small>
-            </TiltCard>
+      <Spacer />
 
-            <TiltCard className="bsg-stat">
-              <div className="bsg-stat__h">
-                <span>Verified in registry</span>
-                <CheckCircle2 aria-hidden="true" />
-              </div>
-              <b>{verifiedCount.toLocaleString()}</b>
-              <small>Reviewed and moderated community terms</small>
-            </TiltCard>
-
-            <TiltCard className="bsg-stat">
-              <div className="bsg-stat__h">
-                <span>Holistic landmarks</span>
-                <Layers aria-hidden="true" />
-              </div>
-              <b>543 pts</b>
-              <small>Body, both hands, and face keypoints on-device</small>
-            </TiltCard>
-
-            <TiltCard className="bsg-stat">
-              <div className="bsg-stat__h">
-                <span>Pose interpolation</span>
-                <Activity aria-hidden="true" />
-              </div>
-              <b>20 frames</b>
-              <small>Linear coordinate blending between signs</small>
-            </TiltCard>
+      {/* ══ Stats Ledger (Factual repository & thesis figures) ════════════ */}
+      <Band label="BISIG dataset and pipeline specifications">
+        <div className="lp-stats">
+          <div className="lp-stat">
+            <p className="lp-stat__num">{totalCount.toLocaleString()}</p>
+            <p className="lp-stat__label">Indexed FSL dictionary entries</p>
+          </div>
+          <div className="lp-stat">
+            <p className="lp-stat__num">{verifiedCount.toLocaleString()}</p>
+            <p className="lp-stat__label">Verified signs in registry</p>
+          </div>
+          <div className="lp-stat">
+            <p className="lp-stat__num">
+              543<span className="lp-stat__unit"> pts</span>
+            </p>
+            <p className="lp-stat__label">MediaPipe pose, hand &amp; face landmarks</p>
+          </div>
+          <div className="lp-stat">
+            <p className="lp-stat__num">
+              20<span className="lp-stat__unit"> frames</span>
+            </p>
+            <p className="lp-stat__label">Linear transition blending between signs</p>
           </div>
         </div>
-      </section>
+      </Band>
 
-      {/* ══ Interactive Pipeline Playground ════════════════════════════════ */}
-      <section id="how" className="bsg-section" aria-label="How BISIG works">
-        <div className="bsg-container">
-          <div className="bsg-sec-head">
-            <div>
-              <h2>From phrase or gesture to clear communication</h2>
-              <p>
-                Configure either translation direction below and launch the Translator pre-loaded with your chosen options.
-              </p>
-            </div>
-            <div className="bsg-seg" role="group" aria-label="Select pipeline">
-              <button
-                type="button"
-                aria-pressed={pipelineTab === 't2s'}
-                onClick={() => setPipelineTab('t2s')}
-              >
-                Text-to-Sign
-              </button>
-              <button
-                type="button"
-                aria-pressed={pipelineTab === 's2t'}
-                onClick={() => setPipelineTab('s2t')}
-              >
-                Sign-to-Text
-              </button>
-            </div>
+      <Spacer />
+
+      {/* ══ How it works: interactive 3-step workbench ════════════════════ */}
+      <Band id="how" railClassName="lp-pad" label="How BISIG works">
+        <div className="lp-sec-title">
+          <div>
+            <h2>From phrase or gesture to clear communication</h2>
+            <p>
+              Inspect both translation pipelines interactively — choose a phrase, output format, and launch directly into the workspace.
+            </p>
           </div>
+          <div className="bsg-seg" role="group" aria-label="Select pipeline">
+            <button
+              type="button"
+              aria-pressed={pipelineTab === 't2s'}
+              onClick={() => setPipelineTab('t2s')}
+            >
+              Text-to-Sign
+            </button>
+            <button
+              type="button"
+              aria-pressed={pipelineTab === 's2t'}
+              onClick={() => setPipelineTab('s2t')}
+            >
+              Sign-to-Text
+            </button>
+          </div>
+        </div>
 
-          <div className="bsg-wb">
-            {pipelineTab === 't2s' ? (
-              <>
-                <div className="bsg-wb__bar">
-                  <span className="eyebrow">Sample phrases</span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} role="group" aria-label="Choose sample phrase">
-                    {WORKBENCH_PHRASES.map((p, idx) => (
+        {pipelineTab === 't2s' ? (
+          <div className="lp-flow">
+            <div className="lp-flow__bar">
+              <div className="lp-flow__shops" role="group" aria-label="Choose sample phrase">
+                {WORKBENCH_PHRASES.map((p, idx) => (
+                  <button
+                    key={p.phrase}
+                    type="button"
+                    aria-pressed={idx === phraseIdx}
+                    className={`lp-flow__shop${idx === phraseIdx ? ' is-on' : ''}`}
+                    onClick={() => setPhraseIdx(idx)}
+                  >
+                    “{p.phrase}”
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="lp-flow__grid">
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Compose and target language</h3>
+                <p className="lp-flow__desc">
+                  Type, speak with microphone input, or choose a dictionary phrase. Pick FSL or ASL and fallback priority.
+                </p>
+
+                <div className="lp-flow__card">
+                  <dl className="lp-dna">
+                    <div className="lp-dna__row">
+                      <dt>Phrase</dt>
+                      <dd>“{currentPhrase.phrase}”</dd>
+                    </div>
+                    <div className="lp-dna__row">
+                      <dt>Language</dt>
+                      <dd>
+                        <div className="bsg-seg" style={{ marginTop: 4 }}>
+                          <button type="button" aria-pressed={wbLang === 'fsl'} onClick={() => setWbLang('fsl')}>
+                            FSL (Filipino)
+                          </button>
+                          <button type="button" aria-pressed={wbLang === 'asl'} onClick={() => setWbLang('asl')}>
+                            ASL (American)
+                          </button>
+                        </div>
+                      </dd>
+                    </div>
+                    <div className="lp-dna__row">
+                      <dt>Lookup priority</dt>
+                      <dd>
+                        <div className="bsg-seg" style={{ marginTop: 4 }}>
+                          <button type="button" aria-pressed={wbMode === 'mixed'} onClick={() => setWbMode('mixed')}>
+                            Mixed fallback
+                          </button>
+                          <button type="button" aria-pressed={wbMode === 'pure'} onClick={() => setWbMode('pure')}>
+                            Pure only
+                          </button>
+                        </div>
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
+              </article>
+
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Interpolate smooth transitions</h3>
+                <p className="lp-flow__desc">
+                  Matches each word in your phrase and inserts transition frames between consecutive signs.
+                </p>
+
+                <div className="lp-flow__card">
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    {currentPhrase.tokens.map((tok, idx) => (
+                      <React.Fragment key={tok}>
+                        <span className="badge badge-green">{tok}</span>
+                        {idx < currentPhrase.tokens.length - 1 && (
+                          <span className="mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                            +20 frames →
+                          </span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', lineHeight: 1.55 }}>
+                    {currentPhrase.note}. Smooth coordinate blending keeps transitions natural between words.
+                  </p>
+                </div>
+              </article>
+
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Render and review</h3>
+                <p className="lp-flow__desc">
+                  Pick how to view the signed output, then open the live Translator with these exact options pre-loaded.
+                </p>
+
+                <div className="lp-flow__card">
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(
+                      [
+                        { id: 'skeleton', label: 'Skeleton Data', sub: '30 FPS interactive landmark canvas' },
+                        { id: 'video', label: 'Original Video', sub: 'Human sign video playlist' },
+                        { id: 'full_skeleton_video', label: 'Combined Video', sub: 'Merged sequence video stream' },
+                      ] as const
+                    ).map((opt) => (
                       <button
-                        key={p.phrase}
+                        key={opt.id}
                         type="button"
-                        aria-pressed={idx === phraseIdx}
-                        className={`bsg-chip${idx === phraseIdx ? ' is-active' : ''}`}
-                        onClick={() => setPhraseIdx(idx)}
+                        onClick={() => setWbFormat(opt.id)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '9px 11px',
+                          borderRadius: 8,
+                          border: `1px solid ${wbFormat === opt.id ? 'var(--accent)' : 'var(--border)'}`,
+                          background: wbFormat === opt.id ? 'var(--accent-soft)' : 'var(--card)',
+                          transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                        }}
                       >
-                        “{p.phrase}”
+                        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--fg)' }}>{opt.label}</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>{opt.sub}</div>
                       </button>
                     ))}
                   </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ width: '100%', marginTop: 'auto' }}
+                    onClick={() =>
+                      onOpenTranslator({
+                        text: currentPhrase.phrase,
+                        lang: wbLang,
+                        mode: wbMode,
+                        format: wbFormat,
+                        tab: 't2s',
+                      })
+                    }
+                  >
+                    Try “{currentPhrase.phrase}” in Translator <ArrowRight size={15} aria-hidden="true" />
+                  </button>
                 </div>
-
-                <div className="bsg-wb__split">
-                  <div className="bsg-wb__pane">
-                    <div>
-                      <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>1. Configure lookup &amp; blending</h3>
-                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', marginTop: 4 }}>
-                        Pick FSL or ASL priority and inspect how tokens connect with smooth coordinate transitions.
-                      </p>
-                    </div>
-
-                    <div className="bsg-wb__meta-grid">
-                      <div>
-                        <span className="eyebrow" style={{ display: 'block', marginBottom: 6 }}>Language</span>
-                        <div className="bsg-seg" style={{ width: '100%' }}>
-                          <button type="button" style={{ flex: 1 }} aria-pressed={wbLang === 'fsl'} onClick={() => setWbLang('fsl')}>
-                            FSL
-                          </button>
-                          <button type="button" style={{ flex: 1 }} aria-pressed={wbLang === 'asl'} onClick={() => setWbLang('asl')}>
-                            ASL
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="eyebrow" style={{ display: 'block', marginBottom: 6 }}>Lookup mode</span>
-                        <div className="bsg-seg" style={{ width: '100%' }}>
-                          <button type="button" style={{ flex: 1 }} aria-pressed={wbMode === 'mixed'} onClick={() => setWbMode('mixed')}>
-                            Mixed
-                          </button>
-                          <button type="button" style={{ flex: 1 }} aria-pressed={wbMode === 'pure'} onClick={() => setWbMode('pure')}>
-                            Pure
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="bsg-wb__tokens">
-                      <span className="eyebrow">Interpolated token sequence</span>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                        {currentPhrase.tokens.map((tok, idx) => (
-                          <React.Fragment key={tok}>
-                            <span className="badge badge-green">{tok}</span>
-                            {idx < currentPhrase.tokens.length - 1 && (
-                              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
-                                +20 frames →
-                              </span>
-                            )}
-                          </React.Fragment>
-                        ))}
-                      </div>
-                      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', lineHeight: 1.5 }}>
-                        {currentPhrase.note}. Smooth coordinate blending keeps transitions natural between consecutive words.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="bsg-wb__pane">
-                    <div>
-                      <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>2. Select output format</h3>
-                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', marginTop: 4 }}>
-                        Render as a 30 FPS canvas skeleton, reference MP4 clips, or merged video.
-                      </p>
-                    </div>
-
-                    <div style={{ display: 'grid', gap: 8 }}>
-                      {(
-                        [
-                          { id: 'skeleton', label: 'Skeleton Data', sub: '30 FPS interactive landmark canvas + optional PiP clip' },
-                          { id: 'video', label: 'Original Video', sub: 'Sequential human sign video playlist' },
-                          { id: 'full_skeleton_video', label: 'Combined Video', sub: 'Merged server-rendered sequence stream' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setWbFormat(opt.id)}
-                          style={{
-                            textAlign: 'left',
-                            padding: '10px 12px',
-                            borderRadius: 8,
-                            border: `1px solid ${wbFormat === opt.id ? 'var(--green)' : 'var(--border)'}`,
-                            background: wbFormat === opt.id ? 'var(--green-soft)' : 'var(--bg-alt)',
-                            transition: 'background-color 0.15s ease, border-color 0.15s ease',
-                          }}
-                        >
-                          <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--fg)' }}>{opt.label}</div>
-                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', marginTop: 2 }}>{opt.sub}</div>
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ width: '100%', marginTop: 'auto' }}
-                      onClick={() =>
-                        onOpenTranslator({
-                          text: currentPhrase.phrase,
-                          lang: wbLang,
-                          mode: wbMode,
-                          format: wbFormat,
-                          tab: 't2s',
-                        })
-                      }
-                    >
-                      Try “{currentPhrase.phrase}” in Translator <ArrowRight size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="bsg-wb__bar">
-                  <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
-                    Sign-to-Text Vision Pipeline
-                  </span>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
-                    On-device extraction · WebSocket decoding
-                  </span>
-                </div>
-
-                <div className="bsg-wb__split">
-                  <div className="bsg-wb__pane">
-                    <div>
-                      <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>Local MediaPipe Holistic tracking</h3>
-                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', marginTop: 4 }}>
-                        Your browser extracts coordinates directly on a mirrored canvas without uploading continuous raw video.
-                      </p>
-                    </div>
-
-                    <div className="bsg-wb__tokens">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-                        <span style={{ color: 'var(--fg-muted)' }}>Pose &amp; Torso</span>
-                        <strong className="mono">33 upper-body landmarks</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-                        <span style={{ color: 'var(--fg-muted)' }}>Left &amp; Right Hands</span>
-                        <strong className="mono">42 keypoints (21 per hand)</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--text-sm)' }}>
-                        <span style={{ color: 'var(--fg-muted)' }}>Face Contour Mesh</span>
-                        <strong className="mono">468 facial landmarks</strong>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bsg-wb__pane">
-                    <div>
-                      <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>Activity gating &amp; live transcript</h3>
-                      <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', marginTop: 4 }}>
-                        Wrist movement spread filtering separates active signing from idle pauses before sending 12 subsampled frames for matching across FSL, ASL, or both.
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ width: '100%', marginTop: 'auto' }}
-                      onClick={() => onOpenTranslator({ tab: 's2t' })}
-                    >
-                      Launch Camera Translator <ArrowRight size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* ══ Two-Way Capabilities Bento Grid (Light & Dark Native) ═══════════ */}
-      <section id="features" className="bsg-section bsg-section--alt" aria-label="Core modules and two-way translation">
-        <div className="bsg-container">
-          <div className="bsg-sec-head">
-            <div>
-              <h2>Designed for two-way communication</h2>
-              <p>
-                Connecting hearing speakers and the estimated 1.53 million Filipinos with hearing disabilities (PSA 2023) inside one accessible web workspace.
-              </p>
+              </article>
             </div>
           </div>
+        ) : (
+          <div className="lp-flow">
+            <div className="lp-flow__bar">
+              <span style={{ fontSize: 'var(--text-sm)', fontWeight: 500 }}>
+                Sign-to-Text Vision Recognition
+              </span>
+            </div>
 
-          <div className="bsg-bento">
-            <TiltCard className="bsg-bento__card">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 8,
-                    background: 'var(--green-soft)',
-                    color: 'var(--green-ink)',
-                    display: 'grid',
-                    placeItems: 'center',
-                  }}
-                >
-                  <Video size={18} aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
-                    Expression · Text &amp; Voice → Sign
-                  </h3>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                    Text composer, microphone input &amp; live WebSocket streaming
-                  </span>
+            <div className="lp-flow__grid">
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Extract coordinates in browser</h3>
+                <p className="lp-flow__desc">
+                  Webcam frames are mirrored on a local HTML5 canvas while tracking pose, hands, and facial contours.
+                </p>
+                <div className="lp-flow__card">
+                  <dl className="lp-dna">
+                    <div className="lp-dna__row">
+                      <dt>Pose &amp; Torso</dt>
+                      <dd>33 upper-body &amp; shoulder landmarks</dd>
+                    </div>
+                    <div className="lp-dna__row">
+                      <dt>Left &amp; Right Hands</dt>
+                      <dd>21 keypoints per hand (42 total)</dd>
+                    </div>
+                    <div className="lp-dna__row">
+                      <dt>Face Mesh</dt>
+                      <dd>468 contour landmarks for non-manual cues</dd>
+                    </div>
+                  </dl>
                 </div>
-              </div>
+              </article>
 
-              <ul className="bsg-bento__list" style={{ flex: 1 }}>
-                <li>Translates typed phrases or spoken input into 30 FPS FSL or ASL sequences.</li>
-                <li>Applies smooth linear transition blending so movement between words stays readable.</li>
-                <li>Pairs the skeleton canvas with an optional synchronized human reference overlay.</li>
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Detect intentional signing</h3>
+                <p className="lp-flow__desc">
+                  Before invoking the recognition model, the pipeline checks wrist movement across recent frames to ignore resting posture.
+                </p>
+                <div className="lp-flow__card">
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', lineHeight: 1.55 }}>
+                    Wrist movement across the frame triggers buffering so resting pauses stay on your device without unnecessary processing.
+                  </div>
+                </div>
+              </article>
+
+              <article className="lp-flow__col">
+                <h3 className="lp-flow__title">Live transcript log</h3>
+                <p className="lp-flow__desc">
+                  Recognized signs appear immediately in the transcript feed with timestamp and confidence, and save to signed-in history.
+                </p>
+                <div className="lp-flow__card">
+                  <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', lineHeight: 1.5 }}>
+                    Supports filtering across FSL, ASL, or combined dictionaries, with an optional custom model tunnel URL.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ width: '100%', marginTop: 'auto' }}
+                    onClick={() => onOpenTranslator({ tab: 's2t' })}
+                  >
+                    Launch Camera Translator <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              </article>
+            </div>
+          </div>
+        )}
+      </Band>
+
+      {/* ══ Interactive 4-Step Guide (Stepper) ════════════════════════════ */}
+      <Band id="walkthrough" railClassName="lp-pad" label="Step-by-step guide">
+        <div className="lp-sec-title">
+          <div>
+            <h2>Get started in four steps</h2>
+            <p>A quick walkthrough of everything you can do inside BISIG.</p>
+          </div>
+        </div>
+
+        <div className="card" style={{ padding: 24 }}>
+          <Stepper
+            index={walkStep}
+            onStepChange={setWalkStep}
+            onComplete={() => onOpenTranslator({ tab: 't2s' })}
+            finishLabel="Open Translator"
+          >
+            <Step label="Choose direction">
+              <div style={{ display: 'grid', gap: 10 }}>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
+                  Switch between Text-to-Sign and Sign-to-Text
+                </h3>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
+                  Use Text-to-Sign when typing or speaking to a deaf conversation partner, or switch to Sign-to-Text to translate camera gestures back into text.
+                </p>
+              </div>
+            </Step>
+            <Step label="Configure language">
+              <div style={{ display: 'grid', gap: 10 }}>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
+                  Select FSL or ASL and output format
+                </h3>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
+                  Pick Filipino Sign Language (FSL) or American Sign Language (ASL), choose Mixed fallback or Pure lookup, and select Skeleton Data, Original Video, or Combined Video.
+                </p>
+              </div>
+            </Step>
+            <Step label="Translate or capture">
+              <div style={{ display: 'grid', gap: 10 }}>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
+                  Run instant translation or live WebSocket streaming
+                </h3>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
+                  Type spaces to stream signs as you write, press Tab to accept dictionary matches, or click Translate to assemble a full interpolated sequence.
+                </p>
+              </div>
+            </Step>
+            <Step label="Verify signs">
+              <div style={{ display: 'grid', gap: 10 }}>
+                <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
+                  Browse the 9,814-sign dictionary and contribute feedback
+                </h3>
+                <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
+                  Filter signs by category, bookmark favorites locally, and sign in to submit verification reviews that help keep the FSL corpus accurate.
+                </p>
+              </div>
+            </Step>
+          </Stepper>
+        </div>
+      </Band>
+
+      {/* ══ Core Capabilities (3D Tilt Cards) ═════════════════════════════ */}
+      <Band id="features" railClassName="lp-pad" label="Core capabilities">
+        <div className="lp-sec-title">
+          <div>
+            <h2>Core modules</h2>
+            <p>Everything needed for bidirectional translation, dictionary exploration, and community sign review.</p>
+          </div>
+        </div>
+
+        <div className="grid-3">
+          <TiltCard style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <span
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: 'var(--accent-soft)',
+                color: 'var(--accent-ink)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <Video size={18} aria-hidden="true" />
+            </span>
+            <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
+              Text &amp; Voice to Sign
+            </h3>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', lineHeight: 1.55, flex: 1 }}>
+              Translate typed phrases or microphone speech into 30 FPS MediaPipe skeleton poses, original sign clips, or combined videos with smooth 20-frame transition blending.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => onOpenTranslator({ tab: 't2s' })}
+            >
+              Open Text-to-Sign <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          </TiltCard>
+
+          <TiltCard style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <span
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: 'var(--accent-soft)',
+                color: 'var(--accent-ink)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <Camera size={18} aria-hidden="true" />
+            </span>
+            <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
+              Camera Sign-to-Text
+            </h3>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', lineHeight: 1.55, flex: 1 }}>
+              Extracts 543 body, hand, and facial landmarks directly in your browser using MediaPipe Holistic and decodes active signs into a live transcript feed.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => onOpenTranslator({ tab: 's2t' })}
+            >
+              Open Camera Mode <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          </TiltCard>
+
+          <TiltCard style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <span
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 8,
+                background: 'var(--accent-soft)',
+                color: 'var(--accent-ink)',
+                display: 'grid',
+                placeItems: 'center',
+              }}
+            >
+              <BookOpen size={18} aria-hidden="true" />
+            </span>
+            <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
+              9,814-Sign FSL Dictionary
+            </h3>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', lineHeight: 1.55, flex: 1 }}>
+              Search across 11 sign categories, preview human sign recordings, save favorites locally, and submit verification feedback for community review.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ alignSelf: 'flex-start' }}
+              onClick={() => onOpenDictionary('All')}
+            >
+              Explore Dictionary <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          </TiltCard>
+        </div>
+      </Band>
+
+      {/* ══ Why Section ══════════════════════════════════════════════════ */}
+      <Band id="why" className="lp-band--why" railClassName="lp-why" label="Two-way translation">
+        <div className="lp-why__dots" aria-hidden="true" />
+        <div className="lp-why__inner">
+          <h2 className="lp-why__heading">Why two-way translation matters</h2>
+          <p className="lp-why__lede">
+            Connecting the hearing community and the estimated 1.53 million Filipinos with hearing disabilities (PSA 2023) through a unified, two-way translation interface.
+          </p>
+
+          <div className="lp-why__cols">
+            <article className="lp-why-col">
+              <h3>Expression</h3>
+              <p className="lp-why-col__sub">Text &amp; Voice → Sign Language</p>
+              <ul className="lp-why-col__list">
+                <li>Translates typed phrases or spoken microphone input into FSL or ASL sign sequences.</li>
+                <li>Applies 20-frame linear blending so transitions between signs stay clear and readable.</li>
+                <li>Includes an optional human reference video overlay alongside the skeleton canvas.</li>
               </ul>
+            </article>
 
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() => onOpenTranslator({ tab: 't2s' })}
-              >
-                Open Text-to-Sign <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            </TiltCard>
-
-            <TiltCard className="bsg-bento__card">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 8,
-                    background: 'var(--green-soft)',
-                    color: 'var(--green-ink)',
-                    display: 'grid',
-                    placeItems: 'center',
-                  }}
-                >
-                  <Camera size={18} aria-hidden="true" />
-                </span>
-                <div>
-                  <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
-                    Recognition · Camera Sign → Text
-                  </h3>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                    Browser pose extraction &amp; confidence-scored transcripts
-                  </span>
-                </div>
-              </div>
-
-              <ul className="bsg-bento__list" style={{ flex: 1 }}>
+            <article className="lp-why-col">
+              <h3>Recognition</h3>
+              <p className="lp-why-col__sub">Sign Language → Spoken / Written Text</p>
+              <ul className="lp-why-col__list">
                 <li>Extracts 543 MediaPipe Holistic landmarks on-device without specialized hardware.</li>
-                <li>Uses wrist movement spread checks to separate active signing from idle resting pauses.</li>
+                <li>Uses wrist movement spread checks to separate active signing from idle pauses.</li>
                 <li>Streams active sequences over WebSockets to Vision-Language decoding models.</li>
               </ul>
-
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() => onOpenTranslator({ tab: 's2t' })}
-              >
-                Open Camera Mode <ArrowRight size={14} aria-hidden="true" />
-              </button>
-            </TiltCard>
-
-            <TiltCard className="bsg-bento__card bsg-bento__wide">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16 }}>
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, maxWidth: 680 }}>
-                  <span
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 8,
-                      background: 'var(--green-soft)',
-                      color: 'var(--green-ink)',
-                      display: 'grid',
-                      placeItems: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <BookOpen size={18} aria-hidden="true" />
-                  </span>
-                  <div>
-                    <h3 style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--fg)' }}>
-                      Corpus &amp; Verification · {totalCount.toLocaleString()}-Sign FSL Dictionary
-                    </h3>
-                    <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', lineHeight: 1.55, marginTop: 4 }}>
-                      Search across 11 topical categories, preview human sign recordings on demand, save local bookmarks, share direct video or post links, and submit community verification feedback for moderation review.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onOpenDictionary('All')}
-                >
-                  Explore Dictionary <ArrowRight size={14} aria-hidden="true" />
-                </button>
-              </div>
-            </TiltCard>
+            </article>
           </div>
         </div>
-      </section>
+      </Band>
 
-      {/* ══ Interactive 4-Step Guide ═══════════════════════════════════════ */}
-      <section id="walkthrough" className="bsg-section" aria-label="Step-by-step guide">
-        <div className="bsg-container">
-          <div className="bsg-sec-head">
-            <div>
-              <h2>Get started in four steps</h2>
-              <p>A quick walkthrough of what you can do inside BISIG.</p>
-            </div>
+      {/* ══ FAQ ═══════════════════════════════════════════════════════════ */}
+      <Band id="faq" railClassName="lp-pad" label="Frequently asked questions">
+        <div className="lp-faq-grid">
+          <div>
+            <h2 className="lp-faq-grid__title">Questions people ask</h2>
+            <p style={{ marginTop: 8, fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '34ch' }}>
+              Everything about how BISIG translates, handles camera data, and supports FSL research.
+            </p>
           </div>
 
-          <div className="card" style={{ padding: 24 }}>
-            <Stepper
-              index={walkStep}
-              onStepChange={setWalkStep}
-              onComplete={() => onOpenTranslator({ tab: 't2s' })}
-              finishLabel="Open Translator"
-            >
-              <Step label="Choose direction">
-                <div style={{ display: 'grid', gap: 10 }}>
-                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
-                    Switch between Text-to-Sign and Sign-to-Text
-                  </h3>
-                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
-                    Use Text-to-Sign when typing or speaking to a deaf conversation partner, or switch to Sign-to-Text to translate camera gestures back into text.
-                  </p>
-                </div>
-              </Step>
-              <Step label="Configure language">
-                <div style={{ display: 'grid', gap: 10 }}>
-                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
-                    Select FSL or ASL and output format
-                  </h3>
-                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
-                    Pick Filipino Sign Language (FSL) or American Sign Language (ASL), choose Mixed fallback or Pure lookup, and select Skeleton Data, Original Video, or Combined Video.
-                  </p>
-                </div>
-              </Step>
-              <Step label="Translate or capture">
-                <div style={{ display: 'grid', gap: 10 }}>
-                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
-                    Run instant translation or live WebSocket streaming
-                  </h3>
-                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
-                    Type spaces to stream signs as you write, press Tab to accept dictionary matches, or click Translate to assemble a full interpolated sequence.
-                  </p>
-                </div>
-              </Step>
-              <Step label="Verify signs">
-                <div style={{ display: 'grid', gap: 10 }}>
-                  <h3 style={{ fontSize: 'var(--text-lg)', fontWeight: 600 }}>
-                    Browse the 9,814-sign dictionary and contribute feedback
-                  </h3>
-                  <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fg-muted)', maxWidth: '64ch' }}>
-                    Filter signs by category, bookmark favorites locally, and verify your email account to submit verification reviews that keep the FSL corpus accurate.
-                  </p>
-                </div>
-              </Step>
-            </Stepper>
-          </div>
-        </div>
-      </section>
-
-      {/* ══ FAQ Accordion ══════════════════════════════════════════════════ */}
-      <section id="faq" className="bsg-section bsg-section--alt" aria-label="Frequently asked questions">
-        <div className="bsg-container">
-          <div className="bsg-sec-head">
-            <div>
-              <h2>Questions people ask</h2>
-              <p>How BISIG translates, processes webcam coordinates privately, and moderates sign entries.</p>
-            </div>
-          </div>
-
-          <div className="bsg-faq-list">
+          <div className="lp-faq">
             {FAQS.map((f) => {
               const isOpen = openFaqs.has(f.q);
               return (
-                <div key={f.q} className={`bsg-faq__item${isOpen ? ' is-open' : ''}`}>
+                <div key={f.q} className={`lp-faq__item${isOpen ? ' is-open' : ''}`}>
                   <button
                     type="button"
-                    className="bsg-faq__q"
+                    className="lp-faq__q"
                     aria-expanded={isOpen}
                     onClick={() =>
                       setOpenFaqs((prev) => {
@@ -902,48 +944,46 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     {f.q}
                   </button>
-                  <div className="bsg-faq__a-wrap">
-                    <p className="bsg-faq__a">{f.a}</p>
+                  <div className="lp-faq__a-wrap">
+                    <p className="lp-faq__a">{f.a}</p>
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
-      </section>
+      </Band>
 
-      {/* ══ Contained Final Call to Action ═════════════════════════════════ */}
-      <section className="bsg-section" aria-label="Start translating">
-        <div className="bsg-container">
-          <div className="bsg-cta-box">
-            <h2>
-              Start bridging <em>FSL &amp; spoken language</em>
-            </h2>
-            <p>
-              Try live bidirectional translation, explore the dictionary, or read our thesis manuscript.
-            </p>
-            <div className="bsg-cta-box__actions">
-              <button
-                type="button"
-                onClick={() => onOpenTranslator({ tab: 't2s' })}
-                className="btn btn-primary btn-lg"
-              >
-                Launch Translator <ArrowRight size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('about')}
-                className="btn btn-outline btn-lg"
-              >
-                <FileText size={16} aria-hidden="true" /> Read Research
-              </button>
-            </div>
-            <p style={{ marginTop: 14, fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-              Free, open source, no login required.
-            </p>
+      {/* ══ Final CTA ═════════════════════════════════════════════════════ */}
+      <Band railClassName="lp-cta" label="Start translating">
+        <div>
+          <h2>
+            Start bridging <em>FSL &amp; spoken language</em>
+          </h2>
+          <p>
+            Try live bidirectional translation, explore the dictionary, or read our thesis work.
+          </p>
+          <div className="lp-cta__actions">
+            <button
+              type="button"
+              onClick={() => onOpenTranslator({ tab: 't2s' })}
+              className="btn btn-primary btn-lg"
+            >
+              Launch Translator <ArrowRight size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('about')}
+              className="btn btn-outline btn-lg"
+            >
+              <FileText size={16} aria-hidden="true" /> Read Research
+            </button>
           </div>
+          <p className="lp-hs__fine" style={{ marginTop: 18 }}>
+            Free, open source, no login required.
+          </p>
         </div>
-      </section>
+      </Band>
     </div>
   );
 };

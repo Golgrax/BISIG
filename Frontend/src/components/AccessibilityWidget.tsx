@@ -97,7 +97,7 @@ const AccessibilityWidget: React.FC<AccessibilityWidgetProps> = ({ themePref, se
         >
           <div className="bsg-card-h">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Accessibility size={16} style={{ color: 'var(--green-ink)' }} aria-hidden="true" />
+              <Accessibility size={16} style={{ color: 'var(--accent-ink)' }} aria-hidden="true" />
               <h2 id="a11y-widget-title">Accessibility</h2>
             </div>
             <button

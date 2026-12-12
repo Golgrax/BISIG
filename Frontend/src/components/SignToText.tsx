@@ -309,8 +309,8 @@ export default function SignToText({
     const face = mirrorLandmarks(results.faceLandmarks);
 
     if (pose && drawConnectors) {
-      drawConnectors(ctx, pose, POSE_CONNECTIONS, { color: "#5fd39a", lineWidth: 3 });
-      drawLandmarks(ctx, pose, { color: "#7bbf98", lineWidth: 1, radius: 4 });
+      drawConnectors(ctx, pose, POSE_CONNECTIONS, { color: "#58a6ff", lineWidth: 3 });
+      drawLandmarks(ctx, pose, { color: "#79c0ff", lineWidth: 1, radius: 4 });
     }
 
     if (leftHand && drawConnectors) {
@@ -540,7 +540,7 @@ export default function SignToText({
                   padding: "32px 12px",
                 }}
               >
-                <RefreshCw size={32} className="bsg-spin" style={{ color: "var(--green-ink)" }} />
+                <RefreshCw size={32} className="bsg-spin" style={{ color: "var(--accent-ink)" }} />
                 <h3 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>
                   {status === "loading_libs" ? "Loading tracking utilities…" : "Initializing MediaPipe Holistic…"}
                 </h3>
@@ -640,7 +640,7 @@ export default function SignToText({
                         <HelpCircle size={14} />
                       </button>
                     </div>
-                    <span className="mono num" style={{ fontSize: "var(--text-xs)", color: "var(--green-ink)", fontWeight: 600 }}>
+                    <span className="mono num" style={{ fontSize: "var(--text-xs)", color: "var(--accent-ink)", fontWeight: 600 }}>
                       {strictness}%
                     </span>
                   </div>
@@ -652,7 +652,7 @@ export default function SignToText({
                     step="5"
                     value={strictness}
                     onChange={(e) => setStrictness(parseInt(e.target.value, 10))}
-                    style={{ width: "100%", accentColor: "var(--green)", cursor: "pointer" }}
+                    style={{ width: "100%", accentColor: "var(--accent)", cursor: "pointer" }}
                   />
                 </div>
 
@@ -690,7 +690,7 @@ export default function SignToText({
                       transcripts.map((t, idx) => (
                         <div key={`${t.word}-${t.time}-${idx}`} className={`s2t-transcript-item${idx === 0 ? " is-latest" : ""}`}>
                           <div>
-                            <div style={{ fontWeight: 600, fontSize: "var(--text-sm)", color: idx === 0 ? "var(--green-ink)" : "var(--fg)" }}>
+                            <div style={{ fontWeight: 600, fontSize: "var(--text-sm)", color: idx === 0 ? "var(--accent-ink)" : "var(--fg)" }}>
                               {t.word}
                             </div>
                             <div className="mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
@@ -796,7 +796,7 @@ export default function SignToText({
                     left: "50%",
                     transform: "translateX(-50%)",
                     background: "rgba(18, 19, 17, 0.88)",
-                    border: "1px solid rgba(123, 191, 152, 0.45)",
+                    border: "1px solid rgba(88, 166, 255, 0.45)",
                     borderRadius: 10,
                     padding: "8px 18px",
                     color: "#ecebe5",
@@ -827,7 +827,7 @@ export default function SignToText({
                 >
                   {status.startsWith("loading") ? (
                     <>
-                      <RefreshCw size={32} className="bsg-spin" style={{ color: "#7bbf98", marginBottom: 12 }} />
+                      <RefreshCw size={32} className="bsg-spin" style={{ color: "#79c0ff", marginBottom: 12 }} />
                       <p style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>
                         {status === "loading_libs" ? "Loading tracking utilities…" : "Preparing Holistic models…"}
                       </p>
@@ -887,7 +887,7 @@ export default function SignToText({
           >
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <HelpCircle size={18} style={{ color: "var(--green-ink)" }} />
+                <HelpCircle size={18} style={{ color: "var(--accent-ink)" }} />
                 <h3 id="posing-tips-title" style={{ fontSize: "var(--text-lg)", fontWeight: 600 }}>
                   Posing guidelines
                 </h3>

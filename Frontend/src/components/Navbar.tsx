@@ -45,6 +45,7 @@ const Navbar: React.FC<NavbarProps> = ({
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null);
 
   const navRef = useRef<HTMLElement>(null);
+  const progressRef = useRef<HTMLSpanElement>(null);
   const linkRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const accountRef = useRef<HTMLDivElement>(null);
   const themeRef = useRef<HTMLDivElement>(null);
@@ -64,16 +65,22 @@ const Navbar: React.FC<NavbarProps> = ({
     const update = () => {
       frame = 0;
       const y = window.scrollY;
-      setScrolled((was) => (was ? y > 6 : y > 16));
+      const h = document.documentElement.scrollHeight - window.innerHeight;
+      setScrolled((was) => (was ? y > 8 : y > 24));
+      if (progressRef.current) {
+        progressRef.current.style.transform = `scaleX(${h > 0 ? Math.min(1, Math.max(0, y / h)) : 0})`;
+      }
     };
     const onScroll = () => {
       if (!frame) frame = requestAnimationFrame(update);
     };
     update();
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
     };
   }, [page, darkMode]);
 
@@ -116,7 +123,7 @@ const Navbar: React.FC<NavbarProps> = ({
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
-  const cls = ['bsg-nav', scrolled && 'is-scrolled', menuOpen && 'is-menu']
+  const cls = ['lnav', scrolled && 'is-scrolled', menuOpen && 'is-menu']
     .filter(Boolean)
     .join(' ');
 
@@ -129,22 +136,22 @@ const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       <nav ref={navRef} className={cls} aria-label="Main navigation">
-        <div className="bsg-nav__inner">
+        <div className="lnav__inner">
           <button
             type="button"
-            className="bsg-nav__brand"
+            className="lnav__brand"
             onClick={() => navigate('home')}
             aria-label="BISIG home"
           >
-            <span className="bsg-nav__mark">
+            <span className="lnav__mark">
               <img src="/logo.png" alt="" />
             </span>
             <span>BISIG</span>
           </button>
 
-          <div className="bsg-nav__links">
+          <div className="lnav__links">
             <span
-              className="bsg-nav__indicator"
+              className="lnav__pill"
               aria-hidden="true"
               style={pill ? { transform: `translateX(${pill.x}px)`, width: pill.w, opacity: 1 } : { opacity: 0 }}
             />
@@ -155,7 +162,7 @@ const Navbar: React.FC<NavbarProps> = ({
                   linkRefs.current[item.id] = el;
                 }}
                 type="button"
-                className={`bsg-nav__link${page === item.id ? ' is-active' : ''}`}
+                className={`lnav__link${page === item.id ? ' is-active' : ''}`}
                 aria-current={page === item.id ? 'page' : undefined}
                 onClick={() => navigate(item.id)}
               >
@@ -164,11 +171,11 @@ const Navbar: React.FC<NavbarProps> = ({
             ))}
           </div>
 
-          <div className="bsg-nav__actions">
+          <div className="lnav__actions">
             <div ref={themeRef} className="am">
               <button
                 type="button"
-                className="bsg-nav__icon"
+                className="lnav__icon"
                 onClick={() => setThemeOpen((o) => !o)}
                 aria-expanded={themeOpen}
                 aria-label={themeLabel}
@@ -201,7 +208,7 @@ const Navbar: React.FC<NavbarProps> = ({
                     >
                       <Icon aria-hidden="true" />
                       <span style={{ flex: 1 }}>{label}</span>
-                      {themePref === id && <Check size={14} style={{ color: 'var(--green-ink)' }} aria-hidden="true" />}
+                      {themePref === id && <Check size={14} style={{ color: 'var(--accent-ink)' }} aria-hidden="true" />}
                     </button>
                   ))}
                 </div>
@@ -210,7 +217,7 @@ const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
-              className="bsg-nav__icon"
+              className="lnav__icon"
               onClick={() => onOpenPanel('history')}
               aria-label="Translation activity"
               title="Translation activity"
@@ -304,7 +311,7 @@ const Navbar: React.FC<NavbarProps> = ({
               <>
                 <button
                   type="button"
-                  className="bsg-nav__signin"
+                  className="lnav__signin"
                   onClick={() => onOpenPanel('auth', 'login')}
                 >
                   Sign in
@@ -312,7 +319,7 @@ const Navbar: React.FC<NavbarProps> = ({
                 {page !== 'translator' && (
                   <button
                     type="button"
-                    className="bsg-nav__cta"
+                    className="lnav__cta"
                     onClick={() => navigate('translator')}
                   >
                     <span>Open Translator</span>
@@ -324,7 +331,7 @@ const Navbar: React.FC<NavbarProps> = ({
 
             <button
               type="button"
-              className="bsg-nav__burger"
+              className="lnav__burger"
               onClick={() => setMenuOpen((o) => !o)}
               aria-label={menuOpen ? 'Close menu' : 'Open menu'}
               aria-expanded={menuOpen}
@@ -332,16 +339,22 @@ const Navbar: React.FC<NavbarProps> = ({
               {menuOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
           </div>
+
+          <span
+            ref={progressRef}
+            className={`lnav__progress${page === 'home' ? ' is-visible' : ''}`}
+            aria-hidden="true"
+          />
         </div>
       </nav>
 
-      <div className={`bsg-nav-sheet${menuOpen ? ' is-open' : ''}`} aria-hidden={!menuOpen}>
-        <div className="bsg-nav-sheet__links">
+      <div className={`lnav-sheet${menuOpen ? ' is-open' : ''}`} aria-hidden={!menuOpen}>
+        <div className="lnav-sheet__links">
           {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
-              className={`bsg-nav-sheet__link${page === item.id ? ' is-active' : ''}`}
+              className={`lnav-sheet__link${page === item.id ? ' is-active' : ''}`}
               onClick={() => navigate(item.id)}
             >
               <span>{item.label}</span>
@@ -370,7 +383,7 @@ const Navbar: React.FC<NavbarProps> = ({
             ))}
           </div>
         </div>
-        <div className="bsg-nav-sheet__foot">
+        <div className="lnav-sheet__foot">
           {!user ? (
             <>
               <button
@@ -412,7 +425,7 @@ const Navbar: React.FC<NavbarProps> = ({
       {menuOpen && (
         <button
           type="button"
-          className="bsg-nav-scrim"
+          className="lnav-scrim"
           aria-label="Close navigation menu"
           onClick={() => setMenuOpen(false)}
         />

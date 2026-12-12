@@ -116,7 +116,7 @@ const SkeletonPlayer: React.FC<SkeletonPlayerProps> = ({
     }
 
     if (frame.pose) {
-      ctx.strokeStyle = "#5fd39a";
+      ctx.strokeStyle = "#58a6ff";
       ctx.lineWidth = 3;
       ctx.beginPath();
       POSE.forEach(([s, e]) => {
@@ -132,7 +132,7 @@ const SkeletonPlayer: React.FC<SkeletonPlayerProps> = ({
       const activeIndices = new Set([11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28]);
       frame.pose.forEach((lm, idx) => {
         if (activeIndices.has(idx) && (lm.visibility ?? 1.0) > 0.5) {
-          ctx.fillStyle = "#7bbf98";
+          ctx.fillStyle = "#79c0ff";
           ctx.beginPath();
           ctx.arc(lm.x * w, lm.y * h, 3, 0, 2 * Math.PI);
           ctx.fill();

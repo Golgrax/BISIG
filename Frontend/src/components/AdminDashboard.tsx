@@ -538,7 +538,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           </div>
         ) : pending.length === 0 ? (
           <div className="card" style={{ padding: "48px 24px", textAlign: "center", color: "var(--fg-muted)" }}>
-            <CheckCircle2 size={28} style={{ color: "var(--green-ink)", margin: "0 auto 10px" }} aria-hidden="true" />
+            <CheckCircle2 size={28} style={{ color: "var(--accent-ink)", margin: "0 auto 10px" }} aria-hidden="true" />
             <p style={{ fontSize: "var(--text-base)", fontWeight: 500, color: "var(--fg)" }}>
               No pending verification submissions
             </p>
@@ -888,8 +888,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               role="status"
               style={{
                 padding: 16,
-                borderColor: "color-mix(in srgb, var(--green) 40%, transparent)",
-                background: "var(--green-soft)",
+                borderColor: "color-mix(in srgb, var(--accent) 40%, transparent)",
+                background: "var(--accent-soft)",
                 display: "flex",
                 flexWrap: "wrap",
                 alignItems: "center",
@@ -898,7 +898,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               }}
             >
               <div style={{ display: "grid", gap: 4 }}>
-                <strong style={{ color: "var(--green-ink)", fontSize: "var(--text-sm)" }}>
+                <strong style={{ color: "var(--accent-ink)", fontSize: "var(--text-sm)" }}>
                   1-time reset code for {issuedReset.username}
                 </strong>
                 <span style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>

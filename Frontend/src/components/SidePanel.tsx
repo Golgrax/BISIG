@@ -587,13 +587,13 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 style={{
                   padding: 16,
                   borderRadius: 10,
-                  border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                  background: "var(--green-soft)",
+                  border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                  background: "var(--accent-soft)",
                   display: "grid",
                   gap: 10,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--green-ink)", fontWeight: 600 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--accent-ink)", fontWeight: 600 }}>
                   <KeyRound size={16} aria-hidden="true" />
                   One-time account recovery key
                 </div>
@@ -701,9 +701,9 @@ const SidePanel: React.FC<SidePanelProps> = ({
                   style={{
                     padding: "10px 12px",
                     borderRadius: 8,
-                    border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                    background: "var(--green-soft)",
-                    color: "var(--green-ink)",
+                    border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                    background: "var(--accent-soft)",
+                    color: "var(--accent-ink)",
                     fontSize: "var(--text-xs)",
                   }}
                 >
@@ -760,13 +760,13 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 style={{
                   padding: 18,
                   borderRadius: 12,
-                  border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                  background: "var(--green-soft)",
+                  border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                  background: "var(--accent-soft)",
                   display: "grid",
                   gap: 8,
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--green-ink)", fontWeight: 600 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, color: "var(--accent-ink)", fontWeight: 600 }}>
                   <CheckCircle2 size={18} aria-hidden="true" />
                   Email verified and account active
                 </div>
@@ -1013,7 +1013,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                   </span>
                   <button
                     type="button"
-                    style={{ color: "var(--green-ink)", fontWeight: 600, flexShrink: 0 }}
+                    style={{ color: "var(--accent-ink)", fontWeight: 600, flexShrink: 0 }}
                     onClick={() => {
                       setAuthError(null);
                       setAuthWarning(null);
@@ -1066,9 +1066,9 @@ const SidePanel: React.FC<SidePanelProps> = ({
                     style={{
                       padding: "10px 12px",
                       borderRadius: 8,
-                      border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                      background: "var(--green-soft)",
-                      color: "var(--green-ink)",
+                      border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                      background: "var(--accent-soft)",
+                      color: "var(--accent-ink)",
                       fontSize: "var(--text-xs)",
                     }}
                   >
@@ -1203,9 +1203,9 @@ const SidePanel: React.FC<SidePanelProps> = ({
                   style={{
                     padding: "10px 12px",
                     borderRadius: 8,
-                    border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                    background: "var(--green-soft)",
-                    color: "var(--green-ink)",
+                    border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                    background: "var(--accent-soft)",
+                    color: "var(--accent-ink)",
                     fontSize: "var(--text-xs)",
                   }}
                 >
@@ -1239,7 +1239,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                       type="button"
                       style={{
                         fontSize: "var(--text-xs)",
-                        color: "var(--green-ink)",
+                        color: "var(--accent-ink)",
                         fontWeight: 500,
                       }}
                       onClick={() => {
@@ -1333,7 +1333,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 {authMode === "login" ? "New to BISIG?" : "Already have an account?"}{" "}
                 <button
                   type="button"
-                  style={{ fontWeight: 600, color: "var(--green-ink)", textDecoration: "underline", textUnderlineOffset: 3 }}
+                  style={{ fontWeight: 600, color: "var(--accent-ink)", textDecoration: "underline", textUnderlineOffset: 3 }}
                   onClick={() => {
                     setAuthError(null);
                     setAuthWarning(null);
@@ -1371,7 +1371,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                   placeItems: "center",
                 }}
               >
-                <User size={24} style={{ color: "var(--green-ink)" }} />
+                <User size={24} style={{ color: "var(--accent-ink)" }} />
               </div>
               <h3 style={{ fontSize: "var(--text-base)", fontWeight: 600, wordBreak: "break-all" }}>
                 {user?.username || "Guest"}

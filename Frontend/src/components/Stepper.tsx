@@ -21,7 +21,7 @@ interface StepperProps {
   finishLabel?: string;
 }
 
-/** Interactive multi-step container with smooth height adjustment and horizontal transitions. */
+/** Animated multi-step container with dynamic height and slide transitions. */
 const Stepper: React.FC<StepperProps> = ({
   children,
   index: controlledIndex,

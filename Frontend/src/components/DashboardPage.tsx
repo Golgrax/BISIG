@@ -425,7 +425,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
         <div className="bsg-progress-wrap">
           <div className="bsg-progress-meta">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--fg)" }}>
-              <TrendingUp size={13} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+              <TrendingUp size={13} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
               Level {level} progression
             </span>
             <span className="mono">
@@ -841,7 +841,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
         <section className="card" style={{ padding: 20, display: "grid", gap: 14 }} aria-label="Change password">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <Lock size={16} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+              <Lock size={16} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
               <h2 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>Change password</h2>
             </div>
             <span className="mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
@@ -932,7 +932,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
         <section className="card" style={{ padding: 20, display: "grid", gap: 14 }} aria-label="Recovery key">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <KeyRound size={16} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+              <KeyRound size={16} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
               <h2 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>One-time recovery key</h2>
             </div>
             <span className={`badge ${stats.hasRecoveryKey ? "badge-green" : "badge-amber"}`}>
@@ -952,9 +952,9 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
               style={{
                 padding: "10px 12px",
                 borderRadius: 8,
-                border: "1px solid color-mix(in srgb, var(--green) 35%, transparent)",
-                background: "var(--green-soft)",
-                color: "var(--green-ink)",
+                border: "1px solid color-mix(in srgb, var(--accent) 35%, transparent)",
+                background: "var(--accent-soft)",
+                color: "var(--accent-ink)",
                 fontSize: 14,
                 fontWeight: 600,
                 display: "flex",

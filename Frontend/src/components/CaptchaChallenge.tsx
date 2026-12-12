@@ -69,7 +69,7 @@ const CaptchaChallenge: React.FC<CaptchaChallengeProps> = ({
             color: "var(--fg)",
           }}
         >
-          <ShieldCheck size={14} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+          <ShieldCheck size={14} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
           Human verification
         </span>
 
