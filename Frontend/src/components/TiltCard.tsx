@@ -1,8 +1,9 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useState } from 'react';
 import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 
 export const TiltCard = forwardRef<HTMLDivElement, any>(
   ({ children, className = '', style, ...props }, ref) => {
+    const [isHovered, setIsHovered] = useState(false);
     const x = useMotionValue(0);
     const y = useMotionValue(0);
 
@@ -12,13 +13,18 @@ export const TiltCard = forwardRef<HTMLDivElement, any>(
     const rotateX = useTransform(mouseYSpring, [-0.5, 0.5], ['7deg', '-7deg']);
     const rotateY = useTransform(mouseXSpring, [-0.5, 0.5], ['-7deg', '7deg']);
 
-    const isReducedMotion = () =>
+    const isTiltDisabled = () =>
       typeof document !== 'undefined' &&
       (document.documentElement.classList.contains('a11y-reduce-motion') ||
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
+        !window.matchMedia?.('(hover: hover)').matches);
+
+    const handleMouseEnter = () => {
+      if (!isTiltDisabled()) setIsHovered(true);
+    };
 
     const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (isReducedMotion()) return;
+      if (isTiltDisabled()) return;
       const rect = e.currentTarget.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
@@ -27,20 +33,52 @@ export const TiltCard = forwardRef<HTMLDivElement, any>(
     };
 
     const handleMouseLeave = () => {
+      setIsHovered(false);
       x.set(0);
       y.set(0);
     };
 
+    const {
+      display,
+      flexDirection,
+      gap,
+      alignItems,
+      justifyContent,
+      textAlign,
+      flexWrap,
+      ...outerStyle
+    } = style || {};
+
+    const innerLayoutStyle: React.CSSProperties = {
+      ...(isHovered ? { transform: 'translateZ(20px)' } : {}),
+      height: '100%',
+      width: '100%',
+      ...(display ? { display } : {}),
+      ...(flexDirection ? { flexDirection } : {}),
+      ...(gap !== undefined ? { gap } : {}),
+      ...(alignItems ? { alignItems } : {}),
+      ...(justifyContent ? { justifyContent } : {}),
+      ...(textAlign ? { textAlign } : {}),
+      ...(flexWrap ? { flexWrap } : {}),
+    };
+
     return (
-      <div ref={ref} style={{ perspective: '1000px', height: '100%' }}>
+      <div ref={ref} style={isHovered ? { perspective: '1000px', height: '100%' } : { height: '100%' }}>
         <motion.div
+          onMouseEnter={handleMouseEnter}
           onMouseMove={handleMouseMove}
           onMouseLeave={handleMouseLeave}
-          style={{ rotateY, rotateX, transformStyle: 'preserve-3d', ...style }}
+          style={{
+            rotateY,
+            rotateX,
+            ...(isHovered ? { transformStyle: 'preserve-3d' as const } : {}),
+            height: '100%',
+            ...outerStyle,
+          }}
           className={`card ${className}`.trim()}
           {...props}
         >
-          <div style={{ transform: 'translateZ(20px)', height: '100%' }}>{children}</div>
+          <div style={innerLayoutStyle}>{children}</div>
         </motion.div>
       </div>
     );

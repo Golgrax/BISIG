@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -11,11 +11,25 @@ import {
   RefreshCw,
   Video,
 } from 'lucide-react';
-import dictionaryData from '../data/fsl_dictionary.json';
-import verifiedSigns from '../data/verified_signs.json';
 import Stepper, { Step } from './Stepper';
 import { TiltCard } from './TiltCard';
 import type { PageId } from './Navbar';
+
+const DICTIONARY_TOTAL = 9814;
+const DEFAULT_VERIFIED_COUNT = 9737;
+const DICTIONARY_CATEGORIES = [
+  { name: 'General', count: 9006 },
+  { name: 'Greetings', count: 221 },
+  { name: 'People', count: 131 },
+  { name: 'Food', count: 96 },
+  { name: 'Numbers', count: 77 },
+  { name: 'Places', count: 71 },
+  { name: 'Casual', count: 58 },
+  { name: 'Time', count: 58 },
+  { name: 'Family', count: 39 },
+  { name: 'Fun', count: 33 },
+  { name: 'Medical', count: 24 },
+];
 
 export interface TranslatorPrefill {
   text?: string;
@@ -133,6 +147,26 @@ const LandingPage: React.FC<LandingPageProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const [capIdx, setCapIdx] = useState(0);
+  const [verifiedCount, setVerifiedCount] = useState<number>(DEFAULT_VERIFIED_COUNT);
+  const [totalCount, setTotalCount] = useState<number>(DICTIONARY_TOTAL);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/verified-signs')
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && typeof data?.count === 'number') {
+          setVerifiedCount(data.count);
+        }
+        if (active && typeof data?.total === 'number') {
+          setTotalCount(data.total);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const [sampleIdx, setSampleIdx] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [firstVideoLoaded, setFirstVideoLoaded] = useState(false);
@@ -151,15 +185,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
   // FAQ state
   const [openFaqs, setOpenFaqs] = useState<Set<string>>(() => new Set([FAQS[0].q]));
 
-  const categories = useMemo(() => {
-    const counts = new Map<string, number>();
-    dictionaryData.forEach((item: any) => {
-      counts.set(item.category, (counts.get(item.category) || 0) + 1);
-    });
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([name, count]) => ({ name, count }));
-  }, []);
+  const categories = DICTIONARY_CATEGORIES;
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -307,10 +333,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="lp-hero-frame__media">
-                {/* Preload upcoming sign video invisibly so transitions crossfade seamlessly */}
+                {/* Preload upcoming sign video metadata cleanly without buffering full streams concurrently */}
                 <video
                   src={`/videos/${encodeURIComponent(nextSample.word)}.mp4`}
-                  preload="auto"
+                  preload="metadata"
                   muted
                   playsInline
                   aria-hidden="true"
@@ -320,10 +346,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 <AnimatePresence initial={false}>
                   <motion.div
                     key={currentSample.word}
-                    initial={{ opacity: 0, scale: 1.04, filter: 'blur(8px)' }}
-                    animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-                    exit={{ opacity: 0, scale: 0.98, filter: 'blur(6px)' }}
-                    transition={{ duration: 0.6, ease: 'easeOut' }}
+                    initial={{ opacity: 0, scale: 1.02 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.99 }}
+                    transition={{ duration: 0.45, ease: 'easeOut' }}
                     className="lp-hero-frame__layer"
                   >
                     {failedWords.has(currentSample.word) ? (
@@ -435,11 +461,11 @@ const LandingPage: React.FC<LandingPageProps> = ({
       <Band label="BISIG dataset and pipeline specifications">
         <div className="lp-stats">
           <div className="lp-stat">
-            <p className="lp-stat__num">{dictionaryData.length.toLocaleString()}</p>
+            <p className="lp-stat__num">{totalCount.toLocaleString()}</p>
             <p className="lp-stat__label">Indexed FSL dictionary entries</p>
           </div>
           <div className="lp-stat">
-            <p className="lp-stat__num">{verifiedSigns.length.toLocaleString()}</p>
+            <p className="lp-stat__num">{verifiedCount.toLocaleString()}</p>
             <p className="lp-stat__label">Verified signs in registry</p>
           </div>
           <div className="lp-stat">

@@ -46,9 +46,12 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
   const [sortBy, setSortBy] = useState("a-z");
   const [filterCategory, setFilterCategory] = useState(initialCategory);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [verifiedList, setVerifiedList] = useState<string[]>(verifiedSigns as string[]);
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedWord, setSelectedWord] = useState<any>(null);
   const [loadedThumbIds, setLoadedThumbIds] = useState<Set<number>>(() => new Set());
+  const [hoveredThumbId, setHoveredThumbId] = useState<number | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isSharing, setIsSharing] = useState(false);
   const [shareFormat, setShareFormat] = useState<ShareFormat>("link");
@@ -65,6 +68,21 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
   useEffect(() => {
     setFilterCategory(initialCategory || "All");
   }, [initialCategory]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${LOCAL_API}/verified-signs`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && Array.isArray(data?.verified)) {
+          setVerifiedList(data.verified);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!initialSign || consumedInitialSignRef.current) return;
@@ -91,14 +109,19 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
     return ["All", ...Array.from(cats)].sort();
   }, []);
 
-  const verifiedSet = useMemo(() => new Set(verifiedSigns as string[]), []);
+  const verifiedSet = useMemo(() => new Set(verifiedList), [verifiedList]);
+  const unverifiedCount = useMemo(
+    () => (dictionaryData as any[]).reduce((acc, item) => (verifiedSet.has(item.word) ? acc : acc + 1), 0),
+    [verifiedSet],
+  );
 
   const filteredData = useMemo(() => {
     const data = [...dictionaryData].filter((item: any) => {
       const catMatch = filterCategory === "All" || item.category === filterCategory;
       const searchMatch = item.word.toLowerCase().includes(searchTerm.toLowerCase());
       const favMatch = !onlyFavorites || favorites.has(item.word);
-      return catMatch && searchMatch && favMatch;
+      const pendingMatch = !onlyPending || !verifiedSet.has(item.word);
+      return catMatch && searchMatch && favMatch && pendingMatch;
     });
 
     if (sortBy === "a-z") data.sort((a: any, b: any) => a.word.localeCompare(b.word));
@@ -109,11 +132,11 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
       );
     }
     return data;
-  }, [searchTerm, sortBy, filterCategory, onlyFavorites, favorites]);
+  }, [searchTerm, sortBy, filterCategory, onlyFavorites, onlyPending, favorites, verifiedSet]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, sortBy, filterCategory, onlyFavorites]);
+  }, [searchTerm, sortBy, filterCategory, onlyFavorites, onlyPending]);
 
   const totalPages = Math.ceil(filteredData.length / itemsPerPage);
   const currentData = filteredData.slice(
@@ -278,7 +301,8 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
           <h1>FSL Dictionary</h1>
           <p>
             {dictionaryData.length.toLocaleString()} indexed Filipino Sign Language terms ·{" "}
-            {verifiedSigns.length.toLocaleString()} community verified
+            {verifiedSet.size.toLocaleString()} community verified
+            {unverifiedCount > 0 ? ` · ${unverifiedCount.toLocaleString()} pending review` : ""}
           </p>
         </div>
 
@@ -349,6 +373,17 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
 
           <button
             type="button"
+            className={`kw-chip${onlyPending ? " is-active" : ""}`}
+            aria-pressed={onlyPending}
+            onClick={() => setOnlyPending((v) => !v)}
+            style={{ height: 38 }}
+          >
+            <AlertCircle size={14} aria-hidden="true" />
+            Pending ({unverifiedCount})
+          </button>
+
+          <button
+            type="button"
             className={`kw-chip${onlyFavorites ? " is-active" : ""}`}
             aria-pressed={onlyFavorites}
             onClick={() => setOnlyFavorites((v) => !v)}
@@ -377,6 +412,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
               setSearchTerm("");
               setFilterCategory("All");
               setOnlyFavorites(false);
+              setOnlyPending(false);
             }}
           >
             Reset filters
@@ -407,8 +443,8 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                     muted
                     loop
                     playsInline
-                    preload="auto"
-                    style={{ opacity: loadedThumbIds.has(item.id) ? 1 : 0, transition: "opacity 0.35s ease" }}
+                    preload={hoveredThumbId === item.id ? "auto" : "metadata"}
+                    style={{ opacity: loadedThumbIds.has(item.id) ? 1 : 0, transition: "opacity 0.28s ease" }}
                     onLoadedData={() =>
                       setLoadedThumbIds((prev) => {
                         if (prev.has(item.id)) return prev;
@@ -417,8 +453,12 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                         return next;
                       })
                     }
-                    onMouseOver={(e) => (e.target as HTMLVideoElement).play().catch(() => {})}
+                    onMouseOver={(e) => {
+                      setHoveredThumbId(item.id);
+                      (e.target as HTMLVideoElement).play().catch(() => {});
+                    }}
                     onMouseOut={(e) => {
+                      if (hoveredThumbId === item.id) setHoveredThumbId(null);
                       const v = e.target as HTMLVideoElement;
                       v.pause();
                       v.currentTime = 0.5;

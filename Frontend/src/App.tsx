@@ -1,16 +1,18 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import Navbar, { type PageId } from "./components/Navbar";
 import Footer from "./components/Footer";
 import LandingPage, { type TranslatorPrefill } from "./components/LandingPage";
-import TranslatorPage from "./components/TranslatorPage";
-import DictionaryPage from "./components/DictionaryPage";
-import DirectoryPage from "./components/DirectoryPage";
-import ResearchPage from "./components/ResearchPage";
-import DashboardPage from "./components/DashboardPage";
-import AdminDashboard from "./components/AdminDashboard";
-import SidePanel from "./components/SidePanel";
+import SidePanel, { type SignupParams } from "./components/SidePanel";
 import AccessibilityWidget from "./components/AccessibilityWidget";
+import UnverifiedLogoutModal from "./components/UnverifiedLogoutModal";
 import { ToastProvider, useToast } from "./components/Toast";
+
+const TranslatorPage = lazy(() => import("./components/TranslatorPage"));
+const DictionaryPage = lazy(() => import("./components/DictionaryPage"));
+const DirectoryPage = lazy(() => import("./components/DirectoryPage"));
+const ResearchPage = lazy(() => import("./components/ResearchPage"));
+const DashboardPage = lazy(() => import("./components/DashboardPage"));
+const AdminDashboard = lazy(() => import("./components/AdminDashboard"));
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -55,9 +57,11 @@ const AppInner: React.FC = () => {
 
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<"history" | "auth" | "profile">("history");
-  const [authMode, setAuthMode] = useState<"login" | "signup">("login");
+  const [authMode, setAuthMode] = useState<"login" | "signup" | "verifyEmail">("login");
   const [user, setUser] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
+  const [showLogoutWarn, setShowLogoutWarn] = useState(false);
+  const [deletingUnverified, setDeletingUnverified] = useState(false);
 
   const [translatorPrefill, setTranslatorPrefill] = useState<TranslatorPrefill | null>(null);
   const [dictionaryCategory, setDictionaryCategory] = useState<string>("All");
@@ -87,14 +91,34 @@ const AppInner: React.FC = () => {
       try {
         const u = JSON.parse(savedUser);
         setUser(u);
-        fetchHistory(u.userId);
+        if (u?.userId) {
+          fetchHistory(u.userId);
+          fetch(`${LOCAL_API}/user-stats/${u.userId}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+              if (data?.success) {
+                const synced = {
+                  ...u,
+                  username: data.username || u.username,
+                  isAdmin: !!data.isAdmin,
+                  emailVerified: data.emailVerified !== false,
+                };
+                setUser(synced);
+                localStorage.setItem("bisig_user", JSON.stringify(synced));
+              }
+            })
+            .catch(() => {});
+        }
       } catch {
         /* ignore malformed session */
       }
     }
   }, [fetchHistory]);
 
-  const onLogin = async (email: string, pass: string): Promise<string | null> => {
+  const onLogin = async (
+    email: string,
+    pass: string,
+  ): Promise<{ error?: string | null; emailVerified?: boolean } | string | null> => {
     try {
       const response = await fetch(`${LOCAL_API}/login`, {
         method: "POST",
@@ -103,17 +127,23 @@ const AppInner: React.FC = () => {
       });
       const data = await response.json();
       if (data.success) {
+        const emailVerified = data.emailVerified !== false;
         const u = {
           userId: data.userId,
           username: data.username,
-          isAdmin: data.isAdmin,
+          isAdmin: !!data.isAdmin,
+          emailVerified,
         };
         setUser(u);
         localStorage.setItem("bisig_user", JSON.stringify(u));
         fetchHistory(data.userId);
+        if (!emailVerified) {
+          toast.info("Email verification required to unlock account security.");
+          return { emailVerified: false };
+        }
         setIsPanelOpen(false);
         toast.success(`Signed in as ${data.username}`);
-        return null;
+        return { emailVerified: true };
       }
       return data.message || "Invalid credentials";
     } catch {
@@ -121,16 +151,33 @@ const AppInner: React.FC = () => {
     }
   };
 
-  const onSignup = async (email: string, pass: string): Promise<string | null> => {
+  const onSignup = async (
+    params: SignupParams,
+  ): Promise<string | { error?: string | null; recoveryKey?: string; emailSent?: boolean } | null> => {
     try {
       const response = await fetch(`${LOCAL_API}/signup`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: email, password: pass }),
+        body: JSON.stringify({
+          username: params.email,
+          password: params.password,
+          captchaId: params.captchaId,
+          captchaAnswer: params.captchaAnswer,
+          website: params.website,
+        }),
       });
       const data = await response.json();
       if (data.success) {
-        return await onLogin(email, pass);
+        const u = {
+          userId: data.userId,
+          username: data.username || params.email.trim(),
+          isAdmin: !!data.isAdmin,
+          emailVerified: false,
+        };
+        setUser(u);
+        localStorage.setItem("bisig_user", JSON.stringify(u));
+        fetchHistory(data.userId);
+        return { recoveryKey: data.recoveryKey, emailSent: !!data.emailSent };
       }
       return data.message || "Could not create account";
     } catch {
@@ -138,13 +185,58 @@ const AppInner: React.FC = () => {
     }
   };
 
-  const onLogout = () => {
+  const handleEmailVerified = () => {
+    setUser((prev: any) => {
+      if (!prev) return prev;
+      const updated = { ...prev, emailVerified: true };
+      localStorage.setItem("bisig_user", JSON.stringify(updated));
+      return updated;
+    });
+    toast.success("Email verified! Account security features are unlocked.");
+  };
+
+  const openVerifyEmailDrawer = () => {
+    setAuthMode("verifyEmail");
+    setActivePanel("auth");
+    setIsPanelOpen(true);
+  };
+
+  const finishLogoutCleanup = (message: string) => {
     setUser(null);
     setHistory([]);
     localStorage.removeItem("bisig_user");
     setIsPanelOpen(false);
+    setShowLogoutWarn(false);
     if (page === "dashboard" || page === "admin") setPage("home");
-    toast.info("Signed out.");
+    toast.info(message);
+  };
+
+  const onLogout = () => {
+    if (user && user.emailVerified === false) {
+      setShowLogoutWarn(true);
+      return;
+    }
+    finishLogoutCleanup("Signed out.");
+  };
+
+  const confirmDeleteUnverifiedLogout = async () => {
+    if (!user?.userId) {
+      finishLogoutCleanup("Signed out.");
+      return;
+    }
+    setDeletingUnverified(true);
+    try {
+      await fetch(`${LOCAL_API}/auth/delete-unverified`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: user.userId }),
+      });
+    } catch {
+      /* ensure client signs out cleanly */
+    } finally {
+      setDeletingUnverified(false);
+    }
+    finishLogoutCleanup("Unverified account permanently deleted.");
   };
 
   const addToHistory = async (entry: { mode: "t2s" | "s2t"; text: string; time?: string }) => {
@@ -217,28 +309,50 @@ const AppInner: React.FC = () => {
             onNavigate={setPage}
           />
         )}
-        {page === "translator" && (
-          <TranslatorPage
-            addToHistory={addToHistory}
-            user={user}
-            fetchHistory={fetchHistory}
-            prefill={translatorPrefill}
-            onConsumedPrefill={() => setTranslatorPrefill(null)}
-          />
-        )}
-        {page === "learn" && (
-          <DictionaryPage
-            initialCategory={dictionaryCategory}
-            initialSign={initialSharedSign}
-            onOpenInTranslator={(word) =>
-              openTranslator({ text: word, lang: "fsl", format: "skeleton", tab: "t2s" })
-            }
-          />
-        )}
-        {page === "directory" && <DirectoryPage />}
-        {page === "about" && <ResearchPage />}
-        {page === "dashboard" && <DashboardPage user={user} />}
-        {page === "admin" && <AdminDashboard />}
+        <Suspense
+          fallback={
+            <div className="kw-container bisig-page" style={{ padding: "56px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
+              Loading view…
+            </div>
+          }
+        >
+          {page === "translator" && (
+            <TranslatorPage
+              addToHistory={addToHistory}
+              user={user}
+              fetchHistory={fetchHistory}
+              prefill={translatorPrefill}
+              onConsumedPrefill={() => setTranslatorPrefill(null)}
+            />
+          )}
+          {page === "learn" && (
+            <DictionaryPage
+              initialCategory={dictionaryCategory}
+              initialSign={initialSharedSign}
+              onOpenInTranslator={(word) =>
+                openTranslator({ text: word, lang: "fsl", format: "skeleton", tab: "t2s" })
+              }
+            />
+          )}
+          {page === "directory" && <DirectoryPage />}
+          {page === "about" && <ResearchPage />}
+          {page === "dashboard" && (
+            <DashboardPage
+              user={user}
+              history={history}
+              onNavigate={setPage}
+              onOpenTranslator={openTranslator}
+              onOpenDictionary={openDictionary}
+              onOpenVerifyEmail={openVerifyEmailDrawer}
+              onOpenAuth={() => {
+                setActivePanel("auth");
+                setAuthMode("login");
+                setIsPanelOpen(true);
+              }}
+            />
+          )}
+          {page === "admin" && <AdminDashboard user={user} onNavigate={setPage} />}
+        </Suspense>
       </main>
 
       <Footer setPage={setPage} />
@@ -252,8 +366,23 @@ const AppInner: React.FC = () => {
         user={user}
         onLogin={onLogin}
         onSignup={onSignup}
+        onEmailVerified={handleEmailVerified}
+        onOpenVerifyEmail={openVerifyEmailDrawer}
         onOpenDashboard={() => setPage("dashboard")}
+        onNavigate={setPage}
         onLogout={onLogout}
+      />
+
+      <UnverifiedLogoutModal
+        isOpen={showLogoutWarn}
+        username={user?.username || ""}
+        deleting={deletingUnverified}
+        onCancel={() => setShowLogoutWarn(false)}
+        onVerifyInstead={() => {
+          setShowLogoutWarn(false);
+          openVerifyEmailDrawer();
+        }}
+        onConfirmDeleteLogout={confirmDeleteUnverifiedLogout}
       />
 
       <AccessibilityWidget themePref={themePref} setThemePref={setThemePref} />

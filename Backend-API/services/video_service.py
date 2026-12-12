@@ -62,6 +62,14 @@ def save_cache(cache):
         json.dump(cache, f, indent=2)
 
 _cache = load_cache()
+_shared_http_client = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    global _shared_http_client
+    if _shared_http_client is None or _shared_http_client.is_closed:
+        _shared_http_client = httpx.AsyncClient(timeout=20.0, follow_redirects=True)
+    return _shared_http_client
 
 def get_lang_dir(base_dir, lang):
     d = os.path.join(base_dir, lang)
@@ -113,40 +121,40 @@ async def get_or_fetch_video(word: str, lang: str = "asl", is_letter: bool = Fal
     # 4. Fetch from appropriate URL and save locally
     base_url = ASL_BASE_URL if lang == "asl" else FSL_BASE_URL
     
-    async with httpx.AsyncClient() as client:
-        # For FSL, if the base word doesn't exist, try Variant A, then Variant B
-        filenames_to_try = [filename]
-        if lang == "fsl" and not is_letter:
-            # Also try without extension for the smart API
-            filenames_to_try.append(f"{word}")
-            filenames_to_try.append(f"{word} (Variant A).mp4")
-            filenames_to_try.append(f"{word} (Variant B).mp4")
+    client = _get_http_client()
+    # For FSL, if the base word doesn't exist, try Variant A, then Variant B
+    filenames_to_try = [filename]
+    if lang == "fsl" and not is_letter:
+        # Also try without extension for the smart API
+        filenames_to_try.append(f"{word}")
+        filenames_to_try.append(f"{word} (Variant A).mp4")
+        filenames_to_try.append(f"{word} (Variant B).mp4")
 
-        for fname in filenames_to_try:
-            url = f"{base_url}{fname}"
-            try:
-                # Replace spaces with %20 for URL
-                encoded_url = url.replace(" ", "%20")
-                response = await client.get(encoded_url, follow_redirects=True)
-                if response.status_code == 200:
-                    # If we got a response, ensure we save it with a safe filename
-                    # but use the original fname for the local path
-                    save_name = fname if fname.endswith(".mp4") else f"{fname}.mp4"
-                    target_path = os.path.join(lang_video_dir, save_name)
-                    async with aiofiles.open(target_path, mode='wb') as f:
-                        await f.write(response.content)
-                    
-                    _cache[cache_key] = save_name
-                    save_cache(_cache)
-                    return {"word": word, "filename": save_name, "type": "letter" if is_letter else "word", "lang": lang, "remote_url": encoded_url}
-            except Exception as e:
-                print(f"Error fetching {fname} for {lang}: {e}")
-                continue
+    for fname in filenames_to_try:
+        url = f"{base_url}{fname}"
+        try:
+            # Replace spaces with %20 for URL
+            encoded_url = url.replace(" ", "%20")
+            response = await client.get(encoded_url)
+            if response.status_code == 200:
+                # If we got a response, ensure we save it with a safe filename
+                # but use the original fname for the local path
+                save_name = fname if fname.endswith(".mp4") else f"{fname}.mp4"
+                target_path = os.path.join(lang_video_dir, save_name)
+                async with aiofiles.open(target_path, mode='wb') as f:
+                    await f.write(response.content)
 
-        # If none found
-        _cache[cache_key] = None
-        save_cache(_cache)
-        return None
+                _cache[cache_key] = save_name
+                save_cache(_cache)
+                return {"word": word, "filename": save_name, "type": "letter" if is_letter else "word", "lang": lang, "remote_url": encoded_url}
+        except Exception as e:
+            print(f"Error fetching {fname} for {lang}: {e}")
+            continue
+
+    # If none found
+    _cache[cache_key] = None
+    save_cache(_cache)
+    return None
 
 async def get_skeleton_for_video(video_info: dict):
     if not video_info:
@@ -165,17 +173,7 @@ async def get_skeleton_for_video(video_info: dict):
             async with aiofiles.open(skeleton_path, mode='r') as f:
                 content = await f.read()
                 if content.strip():
-                    data = json.loads(content)
-                    # Round coordinates for all frames to optimize payload size
-                    for frame in data:
-                        for part in ["pose", "left_hand", "right_hand", "face"]:
-                            if frame.get(part):
-                                for lm in frame[part]:
-                                    if "x" in lm: lm["x"] = round(lm["x"], 4)
-                                    if "y" in lm: lm["y"] = round(lm["y"], 4)
-                                    if "z" in lm: lm["z"] = round(lm["z"], 4)
-                                    if "visibility" in lm: lm["visibility"] = round(lm["visibility"], 4)
-                    return data
+                    return json.loads(content)
         except Exception as e:
             print(f"Error loading skeleton for {word}: {e}. Re-extracting...")
             try: os.remove(skeleton_path)

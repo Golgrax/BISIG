@@ -245,8 +245,25 @@ const Navbar: React.FC<NavbarProps> = ({
                   <div className="am__menu" role="menu">
                     <div className="am__who">
                       <b>{user.username}</b>
-                      <span>{user.isAdmin ? 'Administrator' : 'Community member'}</span>
+                      <span>
+                        {user.isAdmin ? 'Administrator' : 'Community member'}
+                        {user.emailVerified === false ? ' · Unverified email' : ''}
+                      </span>
                     </div>
+                    {user.emailVerified === false && (
+                      <button
+                        type="button"
+                        className="am__item"
+                        role="menuitem"
+                        style={{ color: 'var(--amber)', fontWeight: 600 }}
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onOpenPanel('auth', 'verifyEmail' as any);
+                        }}
+                      >
+                        <Shield aria-hidden="true" /> Verify email now
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="am__item"
@@ -285,7 +302,7 @@ const Navbar: React.FC<NavbarProps> = ({
                         onLogout();
                       }}
                     >
-                      <LogOut aria-hidden="true" /> Sign out
+                      <LogOut aria-hidden="true" /> {user.emailVerified === false ? 'Sign out (deletes account)' : 'Sign out'}
                     </button>
                   </div>
                 )}

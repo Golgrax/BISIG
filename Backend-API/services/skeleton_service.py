@@ -13,14 +13,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import cv2
-import mediapipe as mp
+import asyncio
+import gc
 import json
-import os
-import numpy as np
 import math
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
+import os
 
 # Paths to model files relative to this file
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -105,11 +102,15 @@ def interpolate_frames(frame_a, frame_b, num_frames=15):
         interpolated.append(new_frame)
     return interpolated
 
-async def extract_skeleton(video_path: str):
+def _extract_skeleton_sync(video_path: str):
     """
-    Extracts skeleton keypoints (pose, hands, face) from a video file using MediaPipe Tasks.
+    Synchronous worker that lazy-loads OpenCV/MediaPipe only on cache miss
+    so idle API memory stays low on 1 GB VMs.
     """
-    if not os.path.exists(video_path): return None
+    import cv2
+    import mediapipe as mp
+    from mediapipe.tasks import python
+    from mediapipe.tasks.python import vision
 
     base_options = lambda p: python.BaseOptions(model_asset_path=p)
     opt_pose = vision.PoseLandmarkerOptions(base_options=base_options(POSE_MODEL_PATH), running_mode=vision.RunningMode.VIDEO)
@@ -120,52 +121,69 @@ async def extract_skeleton(video_path: str):
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30
 
-    with vision.PoseLandmarker.create_from_options(opt_pose) as pose_l, \
-         vision.HandLandmarker.create_from_options(opt_hand) as hand_l, \
-         vision.FaceLandmarker.create_from_options(opt_face) as face_l:
-        
-        f_idx = 0
-        while cap.isOpened():
-            success, frame = cap.read()
-            if not success: break
+    try:
+        with vision.PoseLandmarker.create_from_options(opt_pose) as pose_l, \
+             vision.HandLandmarker.create_from_options(opt_hand) as hand_l, \
+             vision.FaceLandmarker.create_from_options(opt_face) as face_l:
 
-            image_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
-            ts_ms = int((f_idx / fps) * 1000)
-            
-            p_res = pose_l.detect_for_video(mp_image, ts_ms)
-            h_res = hand_l.detect_for_video(mp_image, ts_ms)
-            f_res = face_l.detect_for_video(mp_image, ts_ms)
+            f_idx = 0
+            while cap.isOpened():
+                success, frame = cap.read()
+                if not success:
+                    break
 
-            f_lms = {"pose": None, "left_hand": None, "right_hand": None, "face": None}
+                image_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=image_rgb)
+                ts_ms = int((f_idx / fps) * 1000)
 
-            if p_res.pose_landmarks:
-                f_lms["pose"] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4), "visibility": round(lm.visibility, 4)} for lm in p_res.pose_landmarks[0]]
-            
-            if f_res.face_landmarks:
-                f_lms["face"] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4)} for lm in f_res.face_landmarks[0]]
+                p_res = pose_l.detect_for_video(mp_image, ts_ms)
+                h_res = hand_l.detect_for_video(mp_image, ts_ms)
+                f_res = face_l.detect_for_video(mp_image, ts_ms)
 
-            if h_res.hand_landmarks and f_lms["pose"]:
-                p_lms = f_lms["pose"]
-                lw, rw = (p_lms[15]["x"], p_lms[15]["y"]), (p_lms[16]["x"], p_lms[16]["y"])
-                for i, h_pts in enumerate(h_res.hand_landmarks):
-                    h_root = (h_pts[0].x, h_pts[0].y)
-                    dist_l = math.sqrt((h_root[0]-lw[0])**2 + (h_root[1]-lw[1])**2)
-                    dist_r = math.sqrt((h_root[0]-rw[0])**2 + (h_root[1]-rw[1])**2)
-                    key = "left_hand" if dist_l < dist_r else "right_hand"
-                    f_lms[key] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4)} for lm in h_pts]
-            
-            results_data.append(f_lms)
-            f_idx += 1
+                f_lms = {"pose": None, "left_hand": None, "right_hand": None, "face": None}
 
-    cap.release()
+                if p_res.pose_landmarks:
+                    f_lms["pose"] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4), "visibility": round(lm.visibility, 4)} for lm in p_res.pose_landmarks[0]]
+
+                if f_res.face_landmarks:
+                    f_lms["face"] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4)} for lm in f_res.face_landmarks[0]]
+
+                if h_res.hand_landmarks and f_lms["pose"]:
+                    p_lms = f_lms["pose"]
+                    lw, rw = (p_lms[15]["x"], p_lms[15]["y"]), (p_lms[16]["x"], p_lms[16]["y"])
+                    for h_pts in h_res.hand_landmarks:
+                        h_root = (h_pts[0].x, h_pts[0].y)
+                        dist_l = math.sqrt((h_root[0]-lw[0])**2 + (h_root[1]-lw[1])**2)
+                        dist_r = math.sqrt((h_root[0]-rw[0])**2 + (h_root[1]-rw[1])**2)
+                        key = "left_hand" if dist_l < dist_r else "right_hand"
+                        f_lms[key] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4)} for lm in h_pts]
+
+                results_data.append(f_lms)
+                f_idx += 1
+    finally:
+        cap.release()
+        gc.collect()
+
     return results_data
+
+
+async def extract_skeleton(video_path: str):
+    """
+    Extracts skeleton keypoints (pose, hands, face) from a video file using MediaPipe Tasks
+    without blocking the async event loop.
+    """
+    if not os.path.exists(video_path):
+        return None
+    return await asyncio.to_thread(_extract_skeleton_sync, video_path)
 
 def render_skeleton_video(skeleton_data, output_path, width=640, height=480, fps=30):
     """
     Renders the high-fidelity skeleton with face expressions and multi-color fingers.
     Using VP8/WebM for native browser playback.
     """
+    import cv2
+    import numpy as np
+
     width, height = (width // 2) * 2, (height // 2) * 2
     fourcc = cv2.VideoWriter_fourcc(*'VP80')
     out = cv2.VideoWriter(output_path, fourcc, fps, (width, height))

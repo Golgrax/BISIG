@@ -19,12 +19,14 @@ from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocket
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 import asyncio
-from services import video_service, skeleton_service
+from services import video_service, skeleton_service, vision_service
 
 app = FastAPI(title="BISIG Sign Language API")
 
-# Add CORS Middleware
+# Add GZip + CORS Middleware (compresses multi-MB skeleton responses by ~85%)
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -222,3 +224,90 @@ async def websocket_translate(websocket: WebSocket):
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.websocket("/ws/match")
+async def websocket_match(websocket: WebSocket):
+    """WebSocket Sign-to-Text matcher endpoint for browser MediaPipe landmarks."""
+    await websocket.accept()
+    vision_url = vision_service.get_persisted_vision_url()
+    matcher = vision_service.QwenVisionMatcher(vision_url) if vision_url else None
+
+    frame_buffer = []
+    max_window_size = 120
+    frame_counter = 0
+    cooldown_counter = 0
+    preferred_lang = "all"
+    threshold = 0.3
+
+    try:
+        while True:
+            data = await websocket.receive_json()
+            msg_type = data.get("type")
+
+            if msg_type == "config":
+                preferred_lang = data.get("lang", preferred_lang)
+                threshold = data.get("threshold", threshold)
+                new_url = (data.get("colab_url") or data.get("colabUrl") or "").strip()
+                if new_url and (not matcher or matcher.colab_url != new_url.rstrip("/")):
+                    matcher = vision_service.QwenVisionMatcher(new_url)
+                    vision_service.save_persisted_vision_url(new_url)
+                await websocket.send_json({"type": "config_ack", "use_llm": True})
+
+            elif msg_type == "reset":
+                frame_buffer.clear()
+                cooldown_counter = 0
+
+            elif msg_type == "frame":
+                if cooldown_counter > 0:
+                    cooldown_counter -= 1
+                    continue
+
+                frame = data.get("frame")
+                if frame:
+                    frame_buffer.append(frame)
+                    if len(frame_buffer) > max_window_size:
+                        frame_buffer.pop(0)
+                    frame_counter += 1
+
+                    if frame_counter % 30 == 0 and len(frame_buffer) >= 20:
+                        word, confidence, candidate = None, 0.0, None
+                        if matcher and matcher.colab_url:
+                            if vision_service.has_hand_activity(frame_buffer[-20:]):
+                                word, confidence, candidate, _ = await matcher.find_match(
+                                    frame_buffer,
+                                    preferred_lang=preferred_lang,
+                                    threshold=threshold,
+                                )
+                            else:
+                                candidate = "Monitoring..."
+                        else:
+                            candidate = "Vision Server URL Not Configured"
+
+                        await websocket.send_json({
+                            "type": "trace",
+                            "candidate": candidate,
+                            "distance": 0.0,
+                            "threshold": threshold,
+                            "method": "vision-analysis",
+                        })
+
+                        if word:
+                            await websocket.send_json({
+                                "type": "match",
+                                "word": word,
+                                "confidence": confidence,
+                                "method": "ai-vision",
+                            })
+                            frame_buffer.clear()
+                            cooldown_counter = 45
+    except WebSocketDisconnect:
+        print("Sign-to-Text WebSocket client disconnected")
+    except Exception as e:
+        print(f"Sign-to-Text WebSocket error: {e}")
+    finally:
+        if matcher:
+            try:
+                await matcher.client.aclose()
+            except Exception:
+                pass

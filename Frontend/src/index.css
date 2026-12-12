@@ -367,6 +367,13 @@
   transition: border-color 0.16s var(--ease), background-color 0.16s var(--ease);
 }
 
+.dict-card > div {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+
 .dict-card:hover {
   border-color: var(--border-strong);
   background: var(--card-hover);

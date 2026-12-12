@@ -999,7 +999,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                         <video
                           key={`preload-${nextRef.word}-${nextRef.primaryUrl}`}
                           src={nextRef.primaryUrl}
-                          preload="auto"
+                          preload="metadata"
                           muted
                           playsInline
                           aria-hidden="true"
@@ -1011,10 +1011,10 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                         <AnimatePresence initial={false}>
                           <motion.div
                             key={`${refIndex}-${activeRef.word}`}
-                            initial={{ opacity: 0, filter: "blur(6px)" }}
-                            animate={{ opacity: 1, filter: "blur(0px)" }}
-                            exit={{ opacity: 0, filter: "blur(4px)" }}
-                            transition={{ duration: 0.45, ease: "easeOut" }}
+                            initial={{ opacity: 0, scale: 0.985 }}
+                            animate={{ opacity: 1, scale: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.35, ease: "easeOut" }}
                             className="tr-ref-pip__layer"
                           >
                             <video

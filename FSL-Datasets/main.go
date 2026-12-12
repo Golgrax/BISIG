@@ -29,31 +29,41 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func proxy(target string, prefix string) gin.HandlerFunc {
+func envOrDefault(key, fallback string) string {
+	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+		return val
+	}
+	return fallback
+}
+
+func proxy(target string, stripPrefix string, forcePath string) gin.HandlerFunc {
 	remote, _ := url.Parse(target)
-	proxy := httputil.NewSingleHostReverseProxy(remote)
-	
-	proxy.Director = func(req *http.Request) {
-		req.Header.Add("X-Forwarded-Host", req.Host)
-		req.Header.Add("X-Origin-Host", remote.Host)
+	rp := httputil.NewSingleHostReverseProxy(remote)
+
+	rp.Director = func(req *http.Request) {
+		req.Header.Set("X-Forwarded-Host", req.Host)
+		req.Header.Set("X-Origin-Host", remote.Host)
 		req.URL.Scheme = remote.Scheme
 		req.URL.Host = remote.Host
-		
-		// Strip prefix
-		path := req.URL.Path
-		if prefix != "" {
-			path = strings.TrimPrefix(path, prefix)
+
+		if forcePath != "" {
+			req.URL.Path = forcePath
+			return
 		}
-		req.URL.Path = path
-		
-		// If the target has a path (like /base), prepend it
+
+		p := req.URL.Path
+		if stripPrefix != "" {
+			p = strings.TrimPrefix(p, stripPrefix)
+		}
+		req.URL.Path = p
+
 		if remote.Path != "" {
 			req.URL.Path = filepath.Join(remote.Path, req.URL.Path)
 		}
 	}
 
 	return func(c *gin.Context) {
-		proxy.ServeHTTP(c.Writer, c.Request)
+		rp.ServeHTTP(c.Writer, c.Request)
 	}
 }
 
@@ -131,15 +141,57 @@ func main() {
 		c.File(filepath.Join(metadataDir, "api.json"))
 	})
 
-	// 2. Static Assets Route
-	r.Static("/assets", filepath.Join(staticDir, "assets"))
-	r.Static("/videos", dataDir)
+	tryServeVideo := func(c *gin.Context, p string) bool {
+		if actualName, exists := videoLookup[strings.ToLower(p)]; exists {
+			c.File(filepath.Join(dataDir, actualName))
+			return true
+		}
+		if actualName, exists := videoLookup[slugify(p)]; exists {
+			c.File(filepath.Join(dataDir, actualName))
+			return true
+		}
+		return false
+	}
 
-	// Proxy routes for VM API (Translator) - Strip prefix
-	r.Any("/vm-api/*proxyPath", proxy("http://134.185.92.120:8000", "/vm-api"))
-	
+	vmAPITarget := envOrDefault("VM_API_URL", "http://134.185.92.120:8000")
+	s2tTarget := envOrDefault("S2T_API_URL", vmAPITarget)
+	authTarget := envOrDefault("AUTH_API_URL", "http://localhost:3001")
+
+	// 2. Static Assets & Resilient Video Routes (with long-lived cache on hashed JS/CSS)
+	r.Use(func(c *gin.Context) {
+		p := c.Request.URL.Path
+		if strings.HasPrefix(p, "/assets/") {
+			c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		} else if p == "/" || strings.HasSuffix(p, ".html") {
+			c.Header("Cache-Control", "no-cache")
+		}
+		c.Next()
+	})
+	r.Static("/assets", filepath.Join(staticDir, "assets"))
+	serveVideo := func(c *gin.Context) {
+		rel := strings.TrimPrefix(c.Param("filepath"), "/")
+		if rel == "" {
+			c.JSON(404, gin.H{"error": "Video path missing"})
+			return
+		}
+		if tryServeVideo(c, rel) {
+			return
+		}
+		if !strings.HasSuffix(strings.ToLower(rel), ".mp4") && tryServeVideo(c, rel+".mp4") {
+			return
+		}
+		c.JSON(404, gin.H{"error": "Video not found", "path": rel})
+	}
+	r.GET("/videos/*filepath", serveVideo)
+	r.HEAD("/videos/*filepath", serveVideo)
+
+	// Proxy routes for VM API (Translator & Skeleton Videos)
+	r.Any("/vm-api/*proxyPath", proxy(vmAPITarget, "/vm-api", ""))
+	r.Any("/skeleton_videos/*proxyPath", proxy(vmAPITarget, "", ""))
+	r.Any("/ws-match", proxy(s2tTarget, "", "/ws/match"))
+
 	// Proxy routes for Local API (Auth/DB) - Do NOT strip prefix (Node server expects /api/...)
-	r.Any("/api/*proxyPath", proxy("http://localhost:3001", ""))
+	r.Any("/api/*proxyPath", proxy(authTarget, "", ""))
 
 	// 3. Catch-all for Videos and Frontend
 	r.NoRoute(func(c *gin.Context) {
@@ -150,30 +202,15 @@ func main() {
 		}
 
 		lowerPath := strings.ToLower(path)
-		
-		// Helper to try and serve a video
-		tryServeVideo := func(p string) bool {
-			// 1. Direct match
-			if actualName, exists := videoLookup[strings.ToLower(p)]; exists {
-				c.File(filepath.Join(dataDir, actualName))
-				return true
-			}
-			// 2. Slugified match
-			if actualName, exists := videoLookup[slugify(p)]; exists {
-				c.File(filepath.Join(dataDir, actualName))
-				return true
-			}
-			return false
-		}
 
 		// Try original path
-		if tryServeVideo(path) {
+		if tryServeVideo(c, path) {
 			return
 		}
 
 		// If it doesn't have .mp4, try adding it
 		if !strings.HasSuffix(lowerPath, ".mp4") {
-			if tryServeVideo(path + ".mp4") {
+			if tryServeVideo(c, path+".mp4") {
 				return
 			}
 		}
