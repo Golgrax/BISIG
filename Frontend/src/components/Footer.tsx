@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { ArrowUp, ExternalLink, FileText, Github, Mail } from 'lucide-react';
 import type { PageId } from './Navbar';
 
@@ -7,67 +7,48 @@ interface FooterProps {
 }
 
 const Footer: React.FC<FooterProps> = ({ setPage }) => {
-  const railRef = useRef<HTMLDivElement>(null);
-
   const navigate = (target: PageId) => {
     setPage(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
-    <footer className="lp-foot">
-      <div
-        ref={railRef}
-        className="lp-foot__rail"
-        onPointerMove={(e) => {
-          if (e.pointerType !== 'mouse' || document.documentElement.classList.contains('a11y-reduce-motion')) return;
-          const el = railRef.current;
-          if (!el) return;
-          const rect = el.getBoundingClientRect();
-          el.style.setProperty('--wx', `${(e.clientX - rect.left).toFixed(1)}px`);
-          el.style.setProperty('--wy', `${(e.clientY - rect.top).toFixed(1)}px`);
-        }}
-      >
-        <div className="lp-foot__glow" aria-hidden="true" />
-        <div className="lp-foot__grid" aria-hidden="true" />
-        <div className="lp-foot__spot" aria-hidden="true" />
-
-        <div className="lp-foot__main">
-          <div className="lp-foot__brand">
-            <div className="lp-foot__brand-head">
-              <span className="lnav__mark" style={{ width: 42, height: 42 }}>
+    <footer className="bsg-foot">
+      <div className="bsg-container">
+        <div className="bsg-foot__grid">
+          <div className="bsg-foot__brand">
+            <div className="bsg-foot__brand-head">
+              <span className="bsg-nav__mark" style={{ width: 38, height: 38 }}>
                 <img src="/logo.png" alt="" />
               </span>
-              <span style={{ fontWeight: 700, fontSize: 18, letterSpacing: '-0.03em', color: '#f0f6fc' }}>
-                BISIG
-              </span>
+              <span className="bsg-foot__name">BISIG</span>
             </div>
-            <p className="lp-foot__desc">
+            <p className="bsg-foot__desc">
               Bidirectional Interface for Sign Intelligence &amp; Gestures — connecting Filipino Sign Language and spoken English through pose estimation and vision-language models.
             </p>
           </div>
 
-          <nav className="lp-foot__nav" aria-label="Footer navigation">
+          <nav className="bsg-foot__cols" aria-label="Footer navigation">
             <div>
-              <p className="lp-foot__col-title">Workspace</p>
-              <ul className="lp-foot__list">
+              <p className="bsg-foot__col-title">Workspace</p>
+              <ul className="bsg-foot__list">
                 <li>
-                  <button type="button" className="lp-foot__link" onClick={() => navigate('home')}>
+                  <button type="button" className="bsg-foot__link" onClick={() => navigate('home')}>
                     Home
                   </button>
                 </li>
                 <li>
-                  <button type="button" className="lp-foot__link" onClick={() => navigate('translator')}>
+                  <button type="button" className="bsg-foot__link" onClick={() => navigate('translator')}>
                     Translator
                   </button>
                 </li>
                 <li>
-                  <button type="button" className="lp-foot__link" onClick={() => navigate('learn')}>
+                  <button type="button" className="bsg-foot__link" onClick={() => navigate('learn')}>
                     FSL Dictionary
                   </button>
                 </li>
                 <li>
-                  <button type="button" className="lp-foot__link" onClick={() => navigate('directory')}>
+                  <button type="button" className="bsg-foot__link" onClick={() => navigate('directory')}>
                     Sign-Link Directory
                   </button>
                 </li>
@@ -75,15 +56,15 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
             </div>
 
             <div>
-              <p className="lp-foot__col-title">Research</p>
-              <ul className="lp-foot__list">
+              <p className="bsg-foot__col-title">Research</p>
+              <ul className="bsg-foot__list">
                 <li>
-                  <button type="button" className="lp-foot__link" onClick={() => navigate('about')}>
+                  <button type="button" className="bsg-foot__link" onClick={() => navigate('about')}>
                     Research &amp; Team
                   </button>
                 </li>
                 <li>
-                  <a href="/public.pdf" target="_blank" rel="noopener noreferrer" className="lp-foot__link">
+                  <a href="/public.pdf" target="_blank" rel="noopener noreferrer" className="bsg-foot__link">
                     Thesis Paper (PDF)
                   </a>
                 </li>
@@ -92,7 +73,7 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
                     href="https://huggingface.co/datasets/Golgrax/bisig-fsl-dataset"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-foot__link"
+                    className="bsg-foot__link"
                   >
                     FSL Dataset
                   </a>
@@ -102,7 +83,7 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
                     href="https://github.com/Golgrax/BISIG"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="lp-foot__link"
+                    className="bsg-foot__link"
                   >
                     GitHub Repository
                   </a>
@@ -111,35 +92,31 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
             </div>
           </nav>
 
-          <div className="lp-foot__meta">
+          <div className="bsg-foot__aside">
             <button
               type="button"
-              className="lp-foot__top"
+              className="btn btn-outline btn-sm"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             >
               <ArrowUp size={14} aria-hidden="true" />
               <span>Back to top</span>
             </button>
-            <a
-              href="mailto:benjo@pro.space"
-              className="lp-foot__legal-btn"
-              style={{ border: '1px solid #30363d' }}
-            >
+            <a href="mailto:benjo@pro.space" className="btn btn-outline btn-sm">
               <Mail size={14} aria-hidden="true" /> Contact team
             </a>
           </div>
         </div>
 
-        <div className="lp-foot__legal">
-          <span className="lp-foot__copy">
+        <div className="bsg-foot__bottom">
+          <span className="bsg-foot__copy">
             © 2026 BISIG Initiative · Apache License 2.0
           </span>
-          <div className="lp-foot__legal-links">
+          <div className="bsg-foot__links">
             <a
               href="https://github.com/Golgrax/BISIG"
               target="_blank"
               rel="noopener noreferrer"
-              className="lp-foot__legal-btn"
+              className="bsg-foot__legal-btn"
             >
               <Github size={14} aria-hidden="true" /> GitHub
             </a>
@@ -147,18 +124,14 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
               href="https://huggingface.co/datasets/Golgrax/bisig-fsl-dataset"
               target="_blank"
               rel="noopener noreferrer"
-              className="lp-foot__legal-btn"
+              className="bsg-foot__legal-btn"
             >
               <ExternalLink size={14} aria-hidden="true" /> Hugging Face
             </a>
-            <a href="/public.pdf" target="_blank" rel="noopener noreferrer" className="lp-foot__legal-btn">
+            <a href="/public.pdf" target="_blank" rel="noopener noreferrer" className="bsg-foot__legal-btn">
               <FileText size={14} aria-hidden="true" /> Paper
             </a>
           </div>
-        </div>
-
-        <div className="lp-foot__wordmark" aria-hidden="true">
-          <div className="lp-foot__big">BISIG</div>
         </div>
       </div>
     </footer>

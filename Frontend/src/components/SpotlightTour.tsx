@@ -51,7 +51,7 @@ function findAnchor(anchor: string | null): HTMLElement | null {
   return r.width > 2 && r.height > 2 ? el : null;
 }
 
-/** Focused walkthrough overlay modeled after Kawayan AI's SpotlightTour. */
+/** Interactive spotlight walkthrough overlay for Translator controls. */
 const SpotlightTour: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const [step, setStep] = useState(0);
   const [hole, setHole] = useState<Box | null>(null);

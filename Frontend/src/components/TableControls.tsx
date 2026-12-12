@@ -40,11 +40,11 @@ export const TablePaginationBar: React.FC<TablePaginationBarProps> = ({
 }) => {
   if (totalItems === 0) return null;
   return (
-    <div className="kw-pager">
+    <div className="bsg-pager">
       <span className="mono">
         Showing {startNum}–{endNum} of {totalItems.toLocaleString()} {label}
       </span>
-      <div className="kw-pager__btns">
+      <div className="bsg-pager__btns">
         <button
           type="button"
           className="btn btn-outline btn-sm"

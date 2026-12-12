@@ -656,7 +656,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   };
 
   const renderModeSwitcher = () => (
-    <div className="kw-seg" data-tour="mode-switch" role="group" aria-label="Translation direction">
+    <div className="bsg-seg" data-tour="mode-switch" role="group" aria-label="Translation direction">
       <button type="button" aria-pressed={activeTab === "t2s"} onClick={() => setActiveTab("t2s")}>
         Text-to-Sign
       </button>
@@ -682,8 +682,8 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const hasOutput = frames.length > 0 || videoPlaylist.length > 0;
 
   return (
-    <div className="kw-container bisig-page">
-      <div className="kw-page-h">
+    <div className="bsg-container bisig-page">
+      <div className="bsg-page-h">
         <div>
           <h1>Sign Language Translator</h1>
           <p>
@@ -776,12 +776,12 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
 
               <div className="tr-settings">
                 <div>
-                  <label className="kw-label" htmlFor="tr-lang">
+                  <label className="bsg-label" htmlFor="tr-lang">
                     Language
                   </label>
                   <select
                     id="tr-lang"
-                    className="kw-select"
+                    className="bsg-select"
                     value={lang}
                     onChange={(e) => setLang(e.target.value as "fsl" | "asl")}
                   >
@@ -791,12 +791,12 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="tr-format">
+                  <label className="bsg-label" htmlFor="tr-format">
                     Output format
                   </label>
                   <select
                     id="tr-format"
-                    className="kw-select"
+                    className="bsg-select"
                     value={format}
                     onChange={(e) => setFormat(e.target.value as any)}
                   >
@@ -807,12 +807,12 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="tr-mode">
+                  <label className="bsg-label" htmlFor="tr-mode">
                     Lookup mode
                   </label>
                   <select
                     id="tr-mode"
-                    className="kw-select"
+                    className="bsg-select"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as "mixed" | "pure")}
                   >
@@ -829,7 +829,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       role="switch"
                       aria-checked={showReference}
                       aria-label="Show human reference video overlay"
-                      className="kw-switch"
+                      className="bsg-switch"
                       onClick={() => setShowReference(!showReference)}
                     />
                   </div>
@@ -874,7 +874,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                     <button
                       key={item.word}
                       type="button"
-                      className={`kw-chip${item.isExact ? " is-active" : ""}`}
+                      className={`bsg-chip${item.isExact ? " is-active" : ""}`}
                       onClick={() => commitSuggestion(item.word)}
                     >
                       {item.word}

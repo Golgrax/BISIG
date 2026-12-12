@@ -95,7 +95,7 @@ const AccessibilityWidget: React.FC<AccessibilityWidgetProps> = ({ themePref, se
           aria-labelledby="a11y-widget-title"
           className="a11y-widget-panel"
         >
-          <div className="kw-card-h">
+          <div className="bsg-card-h">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <Accessibility size={16} style={{ color: 'var(--green-ink)' }} aria-hidden="true" />
               <h2 id="a11y-widget-title">Accessibility</h2>
@@ -114,7 +114,7 @@ const AccessibilityWidget: React.FC<AccessibilityWidgetProps> = ({ themePref, se
           <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div>
               <p className="eyebrow" style={{ marginBottom: 8 }}>Theme</p>
-              <div className="kw-seg" style={{ width: '100%' }} role="group" aria-label="Theme preference">
+              <div className="bsg-seg" style={{ width: '100%' }} role="group" aria-label="Theme preference">
                 {(
                   [
                     { id: 'system', label: 'System' },
@@ -209,7 +209,7 @@ const AccessibilityWidget: React.FC<AccessibilityWidgetProps> = ({ themePref, se
                     role="switch"
                     aria-checked={active}
                     aria-label={label}
-                    className="kw-switch"
+                    className="bsg-switch"
                     onClick={() => patch({ [key]: !active })}
                   />
                 </div>

@@ -311,7 +311,7 @@ const AppInner: React.FC = () => {
         )}
         <Suspense
           fallback={
-            <div className="kw-container bisig-page" style={{ padding: "56px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
+            <div className="bsg-container bisig-page" style={{ padding: "56px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
               Loading view…
             </div>
           }

@@ -295,8 +295,8 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
   };
 
   return (
-    <div className="kw-container bisig-page">
-      <div className="kw-page-h">
+    <div className="bsg-container bisig-page">
+      <div className="bsg-page-h">
         <div>
           <h1>FSL Dictionary</h1>
           <p>
@@ -313,7 +313,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
             </label>
             <select
               id="dict-category"
-              className="kw-select"
+              className="bsg-select"
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
               style={{ minWidth: 140 }}
@@ -332,7 +332,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
             </label>
             <select
               id="dict-sort"
-              className="kw-select"
+              className="bsg-select"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
               style={{ minWidth: 120 }}
@@ -373,7 +373,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
 
           <button
             type="button"
-            className={`kw-chip${onlyPending ? " is-active" : ""}`}
+            className={`bsg-chip${onlyPending ? " is-active" : ""}`}
             aria-pressed={onlyPending}
             onClick={() => setOnlyPending((v) => !v)}
             style={{ height: 38 }}
@@ -384,7 +384,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
 
           <button
             type="button"
-            className={`kw-chip${onlyFavorites ? " is-active" : ""}`}
+            className={`bsg-chip${onlyFavorites ? " is-active" : ""}`}
             aria-pressed={onlyFavorites}
             onClick={() => setOnlyFavorites((v) => !v)}
             style={{ height: 38 }}
@@ -554,11 +554,11 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
 
       {selectedWord && (
         <div
-          className="kw-overlay"
+          className="bsg-overlay"
           onClick={closeModal}
         >
           <div
-            className="kw-sheet"
+            className="bsg-sheet"
             style={{ width: "100%", maxWidth: 740, padding: 24 }}
             role="dialog"
             aria-modal="true"
@@ -604,7 +604,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                 return (
                   <div style={{ display: "grid", gap: 14 }}>
                     <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                      <div className="kw-seg" role="group" aria-label="Share format">
+                      <div className="bsg-seg" role="group" aria-label="Share format">
                         <button
                           type="button"
                           aria-pressed={shareFormat === "link"}
@@ -631,7 +631,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                       <div style={{ display: "flex", gap: 6 }}>
                         <button
                           type="button"
-                          className={`kw-chip${linkTarget === "video" ? " is-active" : ""}`}
+                          className={`bsg-chip${linkTarget === "video" ? " is-active" : ""}`}
                           aria-pressed={linkTarget === "video"}
                           onClick={() => setLinkTarget("video")}
                         >
@@ -639,7 +639,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                         </button>
                         <button
                           type="button"
-                          className={`kw-chip${linkTarget === "post" ? " is-active" : ""}`}
+                          className={`bsg-chip${linkTarget === "post" ? " is-active" : ""}`}
                           aria-pressed={linkTarget === "post"}
                           onClick={() => setLinkTarget("post")}
                         >
@@ -649,7 +649,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                     </div>
 
                     <div>
-                      <label className="kw-label" htmlFor="share-preview-box">
+                      <label className="bsg-label" htmlFor="share-preview-box">
                         {shareFormat === "link"
                           ? "Direct share link"
                           : shareFormat === "message"
@@ -807,7 +807,7 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="verify-feedback">
+                  <label className="bsg-label" htmlFor="verify-feedback">
                     Reviewer notes (optional)
                   </label>
                   <textarea

@@ -279,7 +279,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 
   if (!user) {
     return (
-      <div className="kw-container bisig-page">
+      <div className="bsg-container bisig-page">
         <div className="card" style={{ padding: "48px 24px", textAlign: "center", maxWidth: 560, margin: "24px auto" }}>
           <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 600, marginBottom: 8 }}>Account overview</h1>
           <p style={{ color: "var(--fg-muted)", fontSize: "var(--text-sm)", marginBottom: 20 }}>
@@ -324,7 +324,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   const isEmailUnverified = user.emailVerified === false;
 
   return (
-    <div className="kw-container bisig-page" style={{ display: "grid", gap: 20 }}>
+    <div className="bsg-container bisig-page" style={{ display: "grid", gap: 20 }}>
       {isEmailUnverified && (
         <div
           role="alert"
@@ -359,10 +359,10 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
       )}
 
       {/* Account Profile Header */}
-      <div className="card kw-account-hero">
-        <div className="kw-account-hero__top">
-          <div className="kw-account-id">
-            <div className="kw-avatar" aria-hidden="true">
+      <div className="card bsg-account-hero">
+        <div className="bsg-account-hero__top">
+          <div className="bsg-account-id">
+            <div className="bsg-avatar" aria-hidden="true">
               {initial}
             </div>
             <div style={{ minWidth: 0 }}>
@@ -394,7 +394,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
               disabled={loading}
               aria-label="Refresh overview"
             >
-              <RefreshCw size={14} className={loading ? "kw-spin" : ""} aria-hidden="true" /> Refresh
+              <RefreshCw size={14} className={loading ? "bsg-spin" : ""} aria-hidden="true" /> Refresh
             </button>
             <button
               type="button"
@@ -422,8 +422,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           </div>
         </div>
 
-        <div className="kw-progress-wrap">
-          <div className="kw-progress-meta">
+        <div className="bsg-progress-wrap">
+          <div className="bsg-progress-meta">
             <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--fg)" }}>
               <TrendingUp size={13} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
               Level {level} progression
@@ -432,16 +432,16 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
               {pointsInLevel} / 100 pts ({pointsRemaining} pts to Level {level + 1})
             </span>
           </div>
-          <div className="kw-progress-track" role="progressbar" aria-valuenow={levelProgressPct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="kw-progress-fill" style={{ width: `${Math.max(levelProgressPct, points > 0 ? 4 : 0)}%` }} />
+          <div className="bsg-progress-track" role="progressbar" aria-valuenow={levelProgressPct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="bsg-progress-fill" style={{ width: `${Math.max(levelProgressPct, points > 0 ? 4 : 0)}%` }} />
           </div>
         </div>
       </div>
 
       {/* 4-column Key Metrics */}
-      <div className="kw-stats">
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+      <div className="bsg-stats">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Contribution points</span>
             <Award aria-hidden="true" />
           </div>
@@ -449,8 +449,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           <small>10 pts per logged translation · 50 pts per sign review</small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Translations logged</span>
             <Activity aria-hidden="true" />
           </div>
@@ -460,8 +460,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           </small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Sign reviews</span>
             <CheckCircle2 aria-hidden="true" />
           </div>
@@ -471,8 +471,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           </small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Saved bookmarks</span>
             <Bookmark aria-hidden="true" />
           </div>
@@ -482,7 +482,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Two-Column Activity & Verification Split */}
-      <div className="kw-dash-split">
+      <div className="bsg-dash-split">
         {/* Recent Translations */}
         <section className="card" style={{ overflow: "hidden" }} aria-label="Recent translations">
           <div
@@ -516,8 +516,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
           ) : (
             <>
-              <div className="kw-toolbar" aria-label="Filter recent translations">
-                <div className="kw-toolbar__search">
+              <div className="bsg-toolbar" aria-label="Filter recent translations">
+                <div className="bsg-toolbar__search">
                   <Search size={13} aria-hidden="true" />
                   <input
                     type="text"
@@ -532,7 +532,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   />
                 </div>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Filter translation direction"
                   value={histMode}
                   onChange={(e) => {
@@ -545,7 +545,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   <option value="s2t">Sign → Text</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Sort translations"
                   value={histSort}
                   onChange={(e) => {
@@ -560,7 +560,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   <option value="mode">By direction</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Translations per page"
                   style={{ minWidth: 86 }}
                   value={histLimit}
@@ -595,7 +595,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
               ) : (
                 <div className="scroll-x">
-                  <table className="kw-tbl">
+                  <table className="bsg-tbl">
                     <thead>
                       <tr>
                         <th>Phrase / Gloss</th>
@@ -687,8 +687,8 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
           ) : (
             <>
-              <div className="kw-toolbar" aria-label="Filter verification submissions">
-                <div className="kw-toolbar__search">
+              <div className="bsg-toolbar" aria-label="Filter verification submissions">
+                <div className="bsg-toolbar__search">
                   <Search size={13} aria-hidden="true" />
                   <input
                     type="text"
@@ -703,7 +703,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   />
                 </div>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Filter submission status"
                   value={revStatus}
                   onChange={(e) => {
@@ -717,7 +717,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   <option value="REJECTED">Rejected</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Filter assessment vote"
                   value={revVote}
                   onChange={(e) => {
@@ -730,7 +730,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   <option value="incorrect">Needs correction</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Sort verification submissions"
                   value={revSort}
                   onChange={(e) => {
@@ -745,7 +745,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   <option value="status">By status</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Submissions per page"
                   style={{ minWidth: 86 }}
                   value={revLimit}
@@ -781,7 +781,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                 </div>
               ) : (
                 <div className="scroll-x">
-                  <table className="kw-tbl">
+                  <table className="bsg-tbl">
                     <thead>
                       <tr>
                         <th>Term</th>
@@ -837,7 +837,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Account Security: Password & Recovery Key */}
-      <div className="kw-dash-split">
+      <div className="bsg-dash-split">
         <section className="card" style={{ padding: 20, display: "grid", gap: 14 }} aria-label="Change password">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -873,7 +873,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : (
             <form onSubmit={handleChangePassword} style={{ display: "grid", gap: 10 }}>
               <div>
-                <label className="kw-label" htmlFor="dash-cur-pw">
+                <label className="bsg-label" htmlFor="dash-cur-pw">
                   Current password
                 </label>
                 <input
@@ -889,7 +889,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 <div>
-                  <label className="kw-label" htmlFor="dash-new-pw">
+                  <label className="bsg-label" htmlFor="dash-new-pw">
                     New password
                   </label>
                   <input
@@ -905,7 +905,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="kw-label" htmlFor="dash-confirm-pw">
+                  <label className="bsg-label" htmlFor="dash-confirm-pw">
                     Confirm new
                   </label>
                   <input
@@ -987,7 +987,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           ) : (
             <form onSubmit={handleGenerateRecoveryKey} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
               <div style={{ flex: "1 1 180px" }}>
-                <label className="kw-label" htmlFor="dash-key-pw">
+                <label className="bsg-label" htmlFor="dash-key-pw">
                   Confirm password
                 </label>
                 <input

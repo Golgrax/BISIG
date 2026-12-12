@@ -21,7 +21,7 @@ interface StepperProps {
   finishLabel?: string;
 }
 
-/** Animated multi-step container patterned after Kawayan AI's Stepper. */
+/** Interactive multi-step container with smooth height adjustment and horizontal transitions. */
 const Stepper: React.FC<StepperProps> = ({
   children,
   index: controlledIndex,
@@ -62,16 +62,16 @@ const Stepper: React.FC<StepperProps> = ({
   };
 
   return (
-    <div className="kw-stepper">
-      <ol className="kw-stepper__track">
+    <div className="bsg-stepper">
+      <ol className="bsg-stepper__track">
         {steps.map((step, i) => {
           const state = i < index ? 'done' : i === index ? 'current' : 'todo';
           return (
-            <li key={step.props.label} className={`kw-stepper__item is-${state}`}>
-              {i > 0 && <span className="kw-stepper__sep" aria-hidden="true" />}
+            <li key={step.props.label} className={`bsg-stepper__item is-${state}`}>
+              {i > 0 && <span className="bsg-stepper__sep" aria-hidden="true" />}
               <button
                 type="button"
-                className="kw-stepper__chip"
+                className="bsg-stepper__chip"
                 onClick={() => goTo(i)}
                 aria-current={state === 'current' ? 'step' : undefined}
               >
@@ -83,11 +83,11 @@ const Stepper: React.FC<StepperProps> = ({
         })}
       </ol>
 
-      <div className="kw-stepper__viewport" style={{ height }}>
+      <div className="bsg-stepper__viewport" style={{ height }}>
         <div
           ref={panelRef}
           key={index}
-          className={`kw-stepper__panel is-${direction.current}`}
+          className={`bsg-stepper__panel is-${direction.current}`}
           role="group"
           aria-label={`Step ${index + 1} of ${steps.length}: ${steps[index]?.props.label}`}
         >
@@ -96,7 +96,7 @@ const Stepper: React.FC<StepperProps> = ({
       </div>
 
       {showNav && (
-        <div className="kw-stepper__nav">
+        <div className="bsg-stepper__nav">
           <button
             type="button"
             onClick={() => goTo(index - 1)}

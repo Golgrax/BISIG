@@ -36,20 +36,20 @@ const ToastPill: React.FC<{ item: ToastItem; onDismiss: () => void }> = ({ item,
   return (
     <div
       role={item.variant === 'error' ? 'alert' : 'status'}
-      className="kw-toast"
+      className="bsg-toast"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
     >
-      <span className={`kw-toast__dot is-${item.variant}`} aria-hidden="true" />
-      <span className="kw-toast__msg">{item.message}</span>
-      <button type="button" className="kw-toast__close" onClick={onDismiss} aria-label="Dismiss notification">
+      <span className={`bsg-toast__dot is-${item.variant}`} aria-hidden="true" />
+      <span className="bsg-toast__msg">{item.message}</span>
+      <button type="button" className="bsg-toast__close" onClick={onDismiss} aria-label="Dismiss notification">
         <X size={14} />
       </button>
-      <span className="kw-toast__bar" aria-hidden="true">
+      <span className="bsg-toast__bar" aria-hidden="true">
         <span
-          className={`kw-toast__fill is-${item.variant}`}
+          className={`bsg-toast__fill is-${item.variant}`}
           style={{ animationDuration: `${item.duration}ms`, animationPlayState: paused ? 'paused' : 'running' }}
         />
       </span>
@@ -57,7 +57,7 @@ const ToastPill: React.FC<{ item: ToastItem; onDismiss: () => void }> = ({ item,
   );
 };
 
-/** Non-blocking toast provider patterned after Kawayan AI's DynamicIslandAlert. */
+/** Non-blocking toast notification provider for BISIG workspace actions. */
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<ToastItem[]>([]);
   const seq = useRef(0);
@@ -82,7 +82,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="kw-toasts" role="region" aria-label="Notifications">
+      <div className="bsg-toasts" role="region" aria-label="Notifications">
         {items.map((item) => (
           <ToastPill key={item.id} item={item} onDismiss={() => dismiss(item.id)} />
         ))}

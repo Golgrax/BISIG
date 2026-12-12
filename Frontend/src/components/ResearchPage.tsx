@@ -25,7 +25,7 @@ const ARCHITECTURE_LAYERS = [
 ];
 
 const ResearchPage: React.FC = () => (
-  <div className="kw-container bisig-page">
+  <div className="bsg-container bisig-page">
     <div className="grid-2" style={{ alignItems: "center", marginBottom: 48 }}>
       <div>
         <h1
