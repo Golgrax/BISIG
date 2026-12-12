@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion, useScroll, useTransform } from 'framer-motion';
 import {
+  Activity,
   ArrowRight,
   BookOpen,
   Camera,
@@ -14,6 +15,8 @@ import {
 import Stepper, { Step } from './Stepper';
 import { TiltCard } from './TiltCard';
 import type { PageId } from './Navbar';
+
+const SkeletonPlayer = lazy(() => import('./SkeletonPlayer'));
 
 const DICTIONARY_TOTAL = 9814;
 const DEFAULT_VERIFIED_COUNT = 9737;
@@ -129,14 +132,60 @@ const Spacer: React.FC = () => (
   </div>
 );
 
+const VIEWPORT_REVEAL = { once: true, amount: 0.15 } as const;
+const REVEAL_EASE = [0.22, 1, 0.36, 1] as const;
+
+const HandConstellation: React.FC = () => (
+  <svg
+    className="lp-why__mesh"
+    viewBox="0 0 280 280"
+    fill="none"
+    aria-hidden="true"
+  >
+    {/* Subtle geometric representation of 21 MediaPipe hand landmarks */}
+    <g stroke="currentColor" strokeWidth="1.15" strokeOpacity="0.34">
+      <path d="M140 232 L106 196 L82 162 L64 134 L50 108" />
+      <path d="M140 232 L114 152 L106 112 L101 80 L98 54" />
+      <path d="M140 232 L138 144 L138 98 L138 64 L138 36" />
+      <path d="M140 232 L162 150 L169 108 L173 76 L176 50" />
+      <path d="M140 232 L186 164 L200 130 L210 102 L218 78" />
+      <path d="M114 152 L138 144 L162 150 L186 164" />
+    </g>
+    <g fill="#38bdf8">
+      {[
+        [140, 232], [106, 196], [82, 162], [64, 134], [50, 108],
+        [114, 152], [106, 112], [101, 80], [98, 54],
+        [138, 144], [138, 98], [138, 64], [138, 36],
+        [162, 150], [169, 108], [173, 76], [176, 50],
+        [186, 164], [200, 130], [210, 102], [218, 78],
+      ].map(([cx, cy], idx) => (
+        <circle key={idx} cx={cx} cy={cy} r={idx === 0 ? 4 : 2.5} opacity={idx % 4 === 0 ? 0.85 : 0.55} />
+      ))}
+    </g>
+  </svg>
+);
+
 const LandingPage: React.FC<LandingPageProps> = ({
   onOpenTranslator,
   onOpenDictionary,
   onNavigate,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const heroSectionRef = useRef<HTMLDivElement>(null);
+  const skelCacheRef = useRef<Record<string, any[]>>({});
+
+  const { scrollYProgress: heroScroll } = useScroll({
+    target: heroSectionRef,
+    offset: ['start start', 'end start'],
+  });
+  const studioDepthY = useTransform(heroScroll, [0, 1], [0, -24]);
+  const studioDepthRotate = useTransform(heroScroll, [0, 1], [1.6, 3.6]);
 
   const [capIdx, setCapIdx] = useState(0);
+  const [heroView, setHeroView] = useState<'video' | 'skeleton'>('video');
+  const [heroSkelFrames, setHeroSkelFrames] = useState<any[]>([]);
+  const [heroSkelLoading, setHeroSkelLoading] = useState(false);
+  const [heroSkelError, setHeroSkelError] = useState(false);
   const [verifiedCount, setVerifiedCount] = useState<number>(DEFAULT_VERIFIED_COUNT);
   const [totalCount, setTotalCount] = useState<number>(DICTIONARY_TOTAL);
 
@@ -193,6 +242,46 @@ const LandingPage: React.FC<LandingPageProps> = ({
     setSampleIdx((i) => (i + 1) % SAMPLE_SIGNS.length);
   };
 
+  // Lazy-fetch sample pose frames only when the visitor toggles Pose preview
+  useEffect(() => {
+    if (heroView !== 'skeleton') return;
+    const lookupWord = (currentSample.label || currentSample.word).toLowerCase();
+    const cached = skelCacheRef.current[lookupWord];
+    if (cached && cached.length > 0) {
+      setHeroSkelFrames(cached);
+      setHeroSkelError(false);
+      return;
+    }
+
+    let active = true;
+    setHeroSkelLoading(true);
+    setHeroSkelError(false);
+    fetch(`/vm-api/translate?text=${encodeURIComponent(lookupWord)}&lang=fsl&mode=mixed&format=full_skeleton`)
+      .then((res) => res.json())
+      .then((parsed) => {
+        if (!active) return;
+        const frames = Array.isArray(parsed)
+          ? parsed
+          : parsed?.frames || parsed?.skeleton || parsed?.results?.[0]?.skeleton || [];
+        if (Array.isArray(frames) && frames.length > 0) {
+          skelCacheRef.current[lookupWord] = frames;
+          setHeroSkelFrames(frames);
+        } else {
+          setHeroSkelError(true);
+        }
+      })
+      .catch(() => {
+        if (active) setHeroSkelError(true);
+      })
+      .finally(() => {
+        if (active) setHeroSkelLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [heroView, currentSample]);
+
   const markVideoFailed = (word: string) => {
     setFailedWords((prev) => {
       if (prev.has(word)) return prev;
@@ -203,6 +292,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
   };
 
   const togglePlay = () => {
+    if (heroView === 'skeleton') {
+      setIsPaused((p) => !p);
+      return;
+    }
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) {
@@ -214,11 +307,19 @@ const LandingPage: React.FC<LandingPageProps> = ({
     }
   };
 
+  const trackCardSpot = (e: React.MouseEvent<HTMLElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--mx', `${(e.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty('--my', `${(e.clientY - rect.top).toFixed(1)}px`);
+  };
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="lp-page">
       {/* ══ Hero ══════════════════════════════════════════════════════════ */}
       <Band className="lp-band--hero" railClassName="lp-hero" label="Introduction">
-        <div className="lp-hs">
+        <div ref={heroSectionRef} className="lp-hs">
           <div className="lp-hs__grain" aria-hidden="true" />
 
           <div className="lp-hs__split">
@@ -292,95 +393,137 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            {/* Right: Framed sign clip player with buffered preloading & smooth crossfade */}
-            <motion.div
-              className="lp-hero-frame"
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
-            >
-              <div className="lp-hero-frame__head">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="badge badge-sage">{currentSample.category}</span>
-                  {!isPaused && (
-                    <span className="lp-eq" aria-hidden="true" title="Playing sample">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                  )}
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ minHeight: 28, padding: '0 8px' }}
-                    onClick={togglePlay}
-                    aria-label={isPaused ? 'Play preview' : 'Pause preview'}
-                  >
-                    {isPaused ? <Play size={13} /> : <Pause size={13} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    style={{ minHeight: 28, padding: '0 10px' }}
-                    onClick={advanceSample}
-                  >
-                    <RefreshCw size={12} aria-hidden="true" /> Next
-                  </button>
-                </div>
-              </div>
+            {/* Right: Layered Studio frame with Video / Live Pose switcher */}
+            <div className="lp-hero-stage">
+              <motion.div
+                className="lp-hero-frame__depth"
+                style={{ y: studioDepthY, rotate: studioDepthRotate }}
+                aria-hidden="true"
+              />
+              <motion.div
+                className="lp-hero-frame"
+                initial={{ opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.48, ease: REVEAL_EASE }}
+                onMouseMove={trackCardSpot}
+              >
+                <div className="lp-hero-frame__head">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span className="badge badge-sage">{currentSample.category}</span>
+                    {!isPaused && (
+                      <span className="lp-eq" aria-hidden="true" title="Playing sample">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
+                  </div>
 
-              <div className="lp-hero-frame__media">
-                {/* Preload upcoming sign video metadata cleanly without buffering full streams concurrently */}
-                <video
-                  src={`/videos/${encodeURIComponent(nextSample.word)}.mp4`}
-                  preload="metadata"
-                  muted
-                  playsInline
-                  aria-hidden="true"
-                  style={{ display: 'none' }}
-                />
-
-                <AnimatePresence initial={false}>
-                  <motion.div
-                    key={currentSample.word}
-                    initial={{ opacity: 0, scale: 1.02 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.99 }}
-                    transition={{ duration: 0.45, ease: 'easeOut' }}
-                    className="lp-hero-frame__layer"
-                  >
-                    {failedWords.has(currentSample.word) ? (
-                      <div
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          textAlign: 'center',
-                          padding: 20,
-                          gap: 8,
-                          background: 'var(--bg-alt)',
+                  <div className="lp-mode-toggle" role="group" aria-label="Preview renderer">
+                    {(
+                      [
+                        { id: 'video', label: 'Video' },
+                        { id: 'skeleton', label: 'Pose' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={heroView === m.id}
+                        onClick={() => {
+                          setIsPaused(false);
+                          setHeroView(m.id);
                         }}
                       >
-                        <span className="badge badge-sage">{currentSample.category}</span>
-                        <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--fg)' }}>
-                          “{currentSample.label || currentSample.word}”
+                        {heroView === m.id && (
+                          <motion.span
+                            layoutId="hero-media-pill"
+                            className="lp-mode-toggle__pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          />
+                        )}
+                        <span>{m.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ minHeight: 28, padding: '0 8px' }}
+                      onClick={togglePlay}
+                      aria-label={isPaused ? 'Play preview' : 'Pause preview'}
+                    >
+                      {isPaused ? <Play size={13} /> : <Pause size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ minHeight: 28, padding: '0 10px' }}
+                      onClick={advanceSample}
+                    >
+                      <RefreshCw size={12} aria-hidden="true" /> Next
+                    </button>
+                  </div>
+                </div>
+
+                <div className="lp-hero-frame__media">
+                  {/* Preload upcoming sign video metadata cleanly without buffering full streams concurrently */}
+                  <video
+                    src={`/videos/${encodeURIComponent(nextSample.word)}.mp4`}
+                    preload="metadata"
+                    muted
+                    playsInline
+                    aria-hidden="true"
+                    style={{ display: 'none' }}
+                  />
+
+                  {heroView === 'skeleton' ? (
+                    <div className="lp-hero-frame__skel">
+                      {heroSkelLoading ? (
+                        <div className="lp-hero-frame__skel-state">
+                          <RefreshCw size={22} className="bsg-spin" style={{ color: '#58a6ff' }} />
+                          <span>Loading 543-point pose sequence…</span>
                         </div>
-                        <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', maxWidth: 260 }}>
-                          Video stream offline. Open Skeleton mode in the Translator to render this sign directly.
-                        </p>
-                      </div>
-                    ) : (
-                      <>
-                        {!firstVideoLoaded && (
+                      ) : heroSkelError || heroSkelFrames.length === 0 ? (
+                        <div className="lp-hero-frame__skel-state">
+                          <Activity size={22} style={{ color: '#58a6ff' }} />
+                          <span>Pose sequence offline for “{currentSample.label || currentSample.word}”</span>
+                        </div>
+                      ) : (
+                        <Suspense
+                          fallback={
+                            <div className="lp-hero-frame__skel-state">
+                              <span>Preparing renderer…</span>
+                            </div>
+                          }
+                        >
+                          <SkeletonPlayer
+                            key={`${currentSample.word}-${sampleIdx}`}
+                            frames={heroSkelFrames}
+                            isPlaying={!isPaused}
+                            onEnded={advanceSample}
+                          />
+                        </Suspense>
+                      )}
+                      <span className="lp-hero-frame__tag mono">30 FPS · 543 keypoints</span>
+                    </div>
+                  ) : (
+                    <AnimatePresence initial={false}>
+                      <motion.div
+                        key={currentSample.word}
+                        initial={{ opacity: 0, scale: 1.02 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.99 }}
+                        transition={{ duration: 0.45, ease: 'easeOut' }}
+                        className="lp-hero-frame__layer"
+                      >
+                        {failedWords.has(currentSample.word) ? (
                           <div
                             style={{
-                              position: 'absolute',
-                              inset: 0,
+                              width: '100%',
+                              height: '100%',
                               display: 'flex',
                               flexDirection: 'column',
                               alignItems: 'center',
@@ -389,50 +532,77 @@ const LandingPage: React.FC<LandingPageProps> = ({
                               padding: 20,
                               gap: 8,
                               background: 'var(--bg-alt)',
-                              zIndex: 1,
                             }}
                           >
                             <span className="badge badge-sage">{currentSample.category}</span>
                             <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--fg)' }}>
                               “{currentSample.label || currentSample.word}”
                             </div>
+                            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', maxWidth: 260 }}>
+                              Video stream offline. Switch to Pose above or open the Translator.
+                            </p>
                           </div>
+                        ) : (
+                          <>
+                            {!firstVideoLoaded && (
+                              <div
+                                style={{
+                                  position: 'absolute',
+                                  inset: 0,
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  textAlign: 'center',
+                                  padding: 20,
+                                  gap: 8,
+                                  background: 'var(--bg-alt)',
+                                  zIndex: 1,
+                                }}
+                              >
+                                <span className="badge badge-sage">{currentSample.category}</span>
+                                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--fg)' }}>
+                                  “{currentSample.label || currentSample.word}”
+                                </div>
+                              </div>
+                            )}
+                            <video
+                              ref={videoRef}
+                              src={`/videos/${encodeURIComponent(currentSample.word)}.mp4`}
+                              autoPlay
+                              muted
+                              playsInline
+                              preload="auto"
+                              style={{ opacity: firstVideoLoaded ? 1 : 0, transition: 'opacity 0.45s ease' }}
+                              onLoadedData={(e) => {
+                                (e.currentTarget as HTMLVideoElement).playbackRate = 0.85;
+                                setFirstVideoLoaded(true);
+                              }}
+                              onError={() => markVideoFailed(currentSample.word)}
+                              onEnded={advanceSample}
+                            />
+                          </>
                         )}
-                        <video
-                          ref={videoRef}
-                          src={`/videos/${encodeURIComponent(currentSample.word)}.mp4`}
-                          autoPlay
-                          muted
-                          playsInline
-                          preload="auto"
-                          style={{ opacity: firstVideoLoaded ? 1 : 0, transition: 'opacity 0.45s ease' }}
-                          onLoadedData={(e) => {
-                            (e.currentTarget as HTMLVideoElement).playbackRate = 0.85;
-                            setFirstVideoLoaded(true);
-                          }}
-                          onError={() => markVideoFailed(currentSample.word)}
-                          onEnded={advanceSample}
-                        />
-                      </>
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-              </div>
-
-              <div className="lp-hero-frame__foot">
-                <div>
-                  <div className="lp-hero-frame__word">{currentSample.label || currentSample.word}</div>
-                  <div className="lp-hero-frame__cat">{currentSample.note}</div>
+                      </motion.div>
+                    </AnimatePresence>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={() => onOpenDictionary(currentSample.category)}
-                >
-                  Open in Dictionary
-                </button>
-              </div>
-            </motion.div>
+
+                <div className="lp-hero-frame__foot">
+                  <div>
+                    <div className="lp-hero-frame__word">{currentSample.label || currentSample.word}</div>
+                    <div className="lp-hero-frame__cat">{currentSample.note}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => onOpenDictionary(currentSample.category)}
+                  >
+                    Open in Dictionary
+                  </button>
+                </div>
+              </motion.div>
+            </div>
           </div>
 
           {/* Clickable Dictionary Categories Marquee */}
@@ -458,28 +628,34 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* ══ Stats Ledger (Factual repository & thesis figures) ════════════ */}
       <Band label="BISIG dataset and pipeline specifications">
-        <div className="lp-stats">
-          <div className="lp-stat">
+        <motion.div
+          className="lp-stats"
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={VIEWPORT_REVEAL}
+          transition={{ duration: 0.45, ease: REVEAL_EASE }}
+        >
+          <div className="lp-stat" onMouseMove={trackCardSpot}>
             <p className="lp-stat__num">{totalCount.toLocaleString()}</p>
             <p className="lp-stat__label">Indexed FSL dictionary entries</p>
           </div>
-          <div className="lp-stat">
+          <div className="lp-stat" onMouseMove={trackCardSpot}>
             <p className="lp-stat__num">{verifiedCount.toLocaleString()}</p>
             <p className="lp-stat__label">Verified signs in registry</p>
           </div>
-          <div className="lp-stat">
+          <div className="lp-stat" onMouseMove={trackCardSpot}>
             <p className="lp-stat__num">
               543<span className="lp-stat__unit"> pts</span>
             </p>
             <p className="lp-stat__label">MediaPipe pose, hand &amp; face landmarks</p>
           </div>
-          <div className="lp-stat">
+          <div className="lp-stat" onMouseMove={trackCardSpot}>
             <p className="lp-stat__num">
               20<span className="lp-stat__unit"> frames</span>
             </p>
             <p className="lp-stat__label">Linear transition blending between signs</p>
           </div>
-        </div>
+        </motion.div>
       </Band>
 
       <Spacer />
@@ -493,31 +669,40 @@ const LandingPage: React.FC<LandingPageProps> = ({
               Inspect both translation pipelines interactively — choose a phrase, output format, and launch directly into the workspace.
             </p>
           </div>
-          <div className="bsg-seg" role="group" aria-label="Select pipeline">
-            <button
-              type="button"
-              aria-pressed={pipelineTab === 't2s'}
-              onClick={() => setPipelineTab('t2s')}
-            >
-              Text-to-Sign
-            </button>
-            <button
-              type="button"
-              aria-pressed={pipelineTab === 's2t'}
-              onClick={() => setPipelineTab('s2t')}
-            >
-              Sign-to-Text
-            </button>
+          <div className="bsg-seg lp-seg-motion" role="group" aria-label="Select pipeline">
+            {(
+              [
+                { id: 't2s', label: 'Text-to-Sign' },
+                { id: 's2t', label: 'Sign-to-Text' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={pipelineTab === t.id}
+                onClick={() => setPipelineTab(t.id)}
+                style={{ position: 'relative' }}
+              >
+                {pipelineTab === t.id && (
+                  <motion.span
+                    layoutId="wb-pipeline-pill"
+                    className="lp-seg-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                  />
+                )}
+                <span style={{ position: 'relative', zIndex: 1 }}>{t.label}</span>
+              </button>
+            ))}
           </div>
         </div>
 
         <AnimatePresence mode="wait">
           <motion.div
             key={pipelineTab}
-            initial={{ opacity: 0, y: 6 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.2, ease: 'easeOut' }}
+            transition={{ duration: 0.22, ease: REVEAL_EASE }}
           >
             {pipelineTab === 't2s' ? (
           <div className="lp-flow">
@@ -531,10 +716,21 @@ const LandingPage: React.FC<LandingPageProps> = ({
                     className={`lp-flow__shop${idx === phraseIdx ? ' is-on' : ''}`}
                     onClick={() => setPhraseIdx(idx)}
                   >
-                    “{p.phrase}”
+                    {idx === phraseIdx && (
+                      <motion.span
+                        layoutId="wb-phrase-pill"
+                        className="lp-flow__shop-bg"
+                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      />
+                    )}
+                    <span style={{ position: 'relative', zIndex: 1 }}>“{p.phrase}”</span>
                   </button>
                 ))}
               </div>
+              <svg className="lp-flow__conduit" viewBox="0 0 120 12" fill="none" aria-hidden="true">
+                <path d="M2 6 H118" stroke="var(--accent)" strokeWidth="1.5" strokeDasharray="4 4" />
+                <circle cx="114" cy="6" r="2.5" fill="var(--accent)" />
+              </svg>
             </div>
 
             <div className="lp-flow__grid">
@@ -738,7 +934,14 @@ const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        <div className="card" style={{ padding: 24 }}>
+        <motion.div
+          className="card"
+          style={{ padding: 24 }}
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={VIEWPORT_REVEAL}
+          transition={{ duration: 0.45, ease: REVEAL_EASE }}
+        >
           <Stepper
             index={walkStep}
             onStepChange={setWalkStep}
@@ -786,7 +989,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </Step>
           </Stepper>
-        </div>
+        </motion.div>
       </Band>
 
       {/* ══ Core Capabilities (3D Tilt Cards) ═════════════════════════════ */}
@@ -798,7 +1001,13 @@ const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        <div className="grid-3">
+        <motion.div
+          className="grid-3"
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={VIEWPORT_REVEAL}
+          transition={{ duration: 0.48, ease: REVEAL_EASE }}
+        >
           <TiltCard style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <span
               style={{
@@ -888,20 +1097,27 @@ const LandingPage: React.FC<LandingPageProps> = ({
               Explore Dictionary <ArrowRight size={14} aria-hidden="true" />
             </button>
           </TiltCard>
-        </div>
+        </motion.div>
       </Band>
 
       {/* ══ Why Section ══════════════════════════════════════════════════ */}
       <Band id="why" className="lp-band--why" railClassName="lp-why" label="Two-way translation">
         <div className="lp-why__dots" aria-hidden="true" />
-        <div className="lp-why__inner">
+        <HandConstellation />
+        <motion.div
+          className="lp-why__inner"
+          initial={{ opacity: 0, y: 20 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={VIEWPORT_REVEAL}
+          transition={{ duration: 0.5, ease: REVEAL_EASE }}
+        >
           <h2 className="lp-why__heading">Why two-way translation matters</h2>
           <p className="lp-why__lede">
             Connecting the hearing community and the estimated 1.53 million Filipinos with hearing disabilities (PSA 2023) through a unified, two-way translation interface.
           </p>
 
           <div className="lp-why__cols">
-            <article className="lp-why-col">
+            <article className="lp-why-col" onMouseMove={trackCardSpot}>
               <h3>Expression</h3>
               <p className="lp-why-col__sub">Text &amp; Voice → Sign Language</p>
               <ul className="lp-why-col__list">
@@ -911,7 +1127,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </ul>
             </article>
 
-            <article className="lp-why-col">
+            <article className="lp-why-col" onMouseMove={trackCardSpot}>
               <h3>Recognition</h3>
               <p className="lp-why-col__sub">Sign Language → Spoken / Written Text</p>
               <ul className="lp-why-col__list">
@@ -921,7 +1137,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </ul>
             </article>
           </div>
-        </div>
+        </motion.div>
       </Band>
 
       {/* ══ FAQ ═══════════════════════════════════════════════════════════ */}
@@ -965,7 +1181,12 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* ══ Final CTA ═════════════════════════════════════════════════════ */}
       <Band railClassName="lp-cta" label="Start translating">
-        <div>
+        <motion.div
+          initial={{ opacity: 0, y: 18 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={VIEWPORT_REVEAL}
+          transition={{ duration: 0.45, ease: REVEAL_EASE }}
+        >
           <h2>
             Start bridging <em>FSL &amp; spoken language</em>
           </h2>
@@ -991,9 +1212,10 @@ const LandingPage: React.FC<LandingPageProps> = ({
           <p className="lp-hs__fine" style={{ marginTop: 18 }}>
             Free, open source, no login required.
           </p>
-        </div>
+        </motion.div>
       </Band>
     </div>
+    </MotionConfig>
   );
 };
 

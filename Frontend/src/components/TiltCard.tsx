@@ -28,6 +28,8 @@ export const TiltCard = forwardRef<HTMLDivElement, any>(
       const rect = e.currentTarget.getBoundingClientRect();
       const mouseX = e.clientX - rect.left;
       const mouseY = e.clientY - rect.top;
+      e.currentTarget.style.setProperty('--mx', `${mouseX.toFixed(1)}px`);
+      e.currentTarget.style.setProperty('--my', `${mouseY.toFixed(1)}px`);
       x.set(mouseX / rect.width - 0.5);
       y.set(mouseY / rect.height - 0.5);
     };
@@ -75,10 +77,10 @@ export const TiltCard = forwardRef<HTMLDivElement, any>(
             height: '100%',
             ...outerStyle,
           }}
-          className={`card ${className}`.trim()}
+          className={`card bsg-tilt ${className}`.trim()}
           {...props}
         >
-          <div style={innerLayoutStyle}>{children}</div>
+          <div style={{ position: 'relative', zIndex: 1, ...innerLayoutStyle }}>{children}</div>
         </motion.div>
       </div>
     );
