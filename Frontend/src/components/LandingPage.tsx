@@ -92,13 +92,13 @@ const RollingWord: React.FC<{ index: number }> = ({ index }) => {
   const current = CAPABILITIES[index % CAPABILITIES.length];
   return (
     <span className="lp-roll-wrap" aria-hidden="true">
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" initial={false}>
         <motion.span
           key={current}
-          initial={{ opacity: 0, y: 6 }}
+          initial={{ opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.24, ease: 'easeOut' }}
+          exit={{ opacity: 0, y: -4 }}
+          transition={{ duration: 0.14, ease: 'easeOut' }}
           className="lp-roll-badge"
         >
           {current}
@@ -133,37 +133,7 @@ const Spacer: React.FC = () => (
 );
 
 const VIEWPORT_REVEAL = { once: true, amount: 0.15 } as const;
-const REVEAL_EASE = [0.22, 1, 0.36, 1] as const;
-
-const HandConstellation: React.FC = () => (
-  <svg
-    className="lp-why__mesh"
-    viewBox="0 0 280 280"
-    fill="none"
-    aria-hidden="true"
-  >
-    {/* Subtle geometric representation of 21 MediaPipe hand landmarks */}
-    <g stroke="currentColor" strokeWidth="1.15" strokeOpacity="0.34">
-      <path d="M140 232 L106 196 L82 162 L64 134 L50 108" />
-      <path d="M140 232 L114 152 L106 112 L101 80 L98 54" />
-      <path d="M140 232 L138 144 L138 98 L138 64 L138 36" />
-      <path d="M140 232 L162 150 L169 108 L173 76 L176 50" />
-      <path d="M140 232 L186 164 L200 130 L210 102 L218 78" />
-      <path d="M114 152 L138 144 L162 150 L186 164" />
-    </g>
-    <g fill="#38bdf8">
-      {[
-        [140, 232], [106, 196], [82, 162], [64, 134], [50, 108],
-        [114, 152], [106, 112], [101, 80], [98, 54],
-        [138, 144], [138, 98], [138, 64], [138, 36],
-        [162, 150], [169, 108], [173, 76], [176, 50],
-        [186, 164], [200, 130], [210, 102], [218, 78],
-      ].map(([cx, cy], idx) => (
-        <circle key={idx} cx={cx} cy={cy} r={idx === 0 ? 4 : 2.5} opacity={idx % 4 === 0 ? 0.85 : 0.55} />
-      ))}
-    </g>
-  </svg>
-);
+const REVEAL_EASE = [0.16, 1, 0.3, 1] as const;
 
 const LandingPage: React.FC<LandingPageProps> = ({
   onOpenTranslator,
@@ -314,6 +284,27 @@ const LandingPage: React.FC<LandingPageProps> = ({
     el.style.setProperty('--my', `${(e.clientY - rect.top).toFixed(1)}px`);
   };
 
+  const trackStageTilt = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
+    const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+    el.style.setProperty('--hx', nx.toFixed(3));
+    el.style.setProperty('--hy', ny.toFixed(3));
+  };
+
+  const resetStageTilt = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.currentTarget.style.setProperty('--hx', '0');
+    e.currentTarget.style.setProperty('--hy', '0');
+  };
+
+  const trackWhySpot = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty('--wx', `${(e.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty('--wy', `${(e.clientY - rect.top).toFixed(1)}px`);
+  };
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="lp-page">
@@ -327,8 +318,25 @@ const LandingPage: React.FC<LandingPageProps> = ({
               <p className="eyebrow">Filipino Sign Language &amp; Speech</p>
 
               <h1 className="lp-hs__title">
-                Signs to Speech,{' '}
-                <em className="lp-shiny">Bridged.</em>
+                <span className="lp-title-line">
+                  <motion.span
+                    initial={{ y: '105%', opacity: 0 }}
+                    animate={{ y: '0%', opacity: 1 }}
+                    transition={{ duration: 0.6, ease: REVEAL_EASE }}
+                  >
+                    Signs to Speech,
+                  </motion.span>
+                </span>{' '}
+                <span className="lp-title-line">
+                  <motion.em
+                    className="lp-shiny"
+                    initial={{ y: '105%', opacity: 0 }}
+                    animate={{ y: '0%', opacity: 1 }}
+                    transition={{ duration: 0.65, delay: 0.08, ease: REVEAL_EASE }}
+                  >
+                    Bridged.
+                  </motion.em>
+                </span>
               </h1>
 
               <p className="lp-hs__lede">
@@ -394,7 +402,11 @@ const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             {/* Right: Layered Studio frame with Video / Live Pose switcher */}
-            <div className="lp-hero-stage">
+            <div
+              className="lp-hero-stage"
+              onMouseMove={trackStageTilt}
+              onMouseLeave={resetStageTilt}
+            >
               <motion.div
                 className="lp-hero-frame__depth"
                 style={{ y: studioDepthY, rotate: studioDepthRotate }}
@@ -408,16 +420,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                 onMouseMove={trackCardSpot}
               >
                 <div className="lp-hero-frame__head">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span className="badge badge-sage">{currentSample.category}</span>
-                    {!isPaused && (
-                      <span className="lp-eq" aria-hidden="true" title="Playing sample">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                    )}
-                  </div>
+                  <span className="badge badge-sage">{currentSample.category}</span>
 
                   <div className="lp-mode-toggle" role="group" aria-label="Preview renderer">
                     {(
@@ -544,28 +547,30 @@ const LandingPage: React.FC<LandingPageProps> = ({
                           </div>
                         ) : (
                           <>
-                            {!firstVideoLoaded && (
-                              <div
-                                style={{
-                                  position: 'absolute',
-                                  inset: 0,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  textAlign: 'center',
-                                  padding: 20,
-                                  gap: 8,
-                                  background: 'var(--bg-alt)',
-                                  zIndex: 1,
-                                }}
-                              >
-                                <span className="badge badge-sage">{currentSample.category}</span>
-                                <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--fg)' }}>
-                                  “{currentSample.label || currentSample.word}”
-                                </div>
+                            <div
+                              style={{
+                                position: 'absolute',
+                                inset: 0,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                textAlign: 'center',
+                                padding: 20,
+                                gap: 8,
+                                background: 'var(--bg-alt)',
+                                opacity: firstVideoLoaded ? 0 : 1,
+                                transition: 'opacity 0.25s ease',
+                                pointerEvents: 'none',
+                                zIndex: 1,
+                              }}
+                              aria-hidden={firstVideoLoaded}
+                            >
+                              <span className="badge badge-sage">{currentSample.category}</span>
+                              <div style={{ fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--fg)' }}>
+                                “{currentSample.label || currentSample.word}”
                               </div>
-                            )}
+                            </div>
                             <video
                               ref={videoRef}
                               src={`/videos/${encodeURIComponent(currentSample.word)}.mp4`}
@@ -573,7 +578,12 @@ const LandingPage: React.FC<LandingPageProps> = ({
                               muted
                               playsInline
                               preload="auto"
-                              style={{ opacity: firstVideoLoaded ? 1 : 0, transition: 'opacity 0.45s ease' }}
+                              style={{
+                                position: 'relative',
+                                zIndex: 2,
+                                opacity: firstVideoLoaded ? 1 : 0,
+                                transition: 'opacity 0.22s ease',
+                              }}
                               onLoadedData={(e) => {
                                 (e.currentTarget as HTMLVideoElement).playbackRate = 0.85;
                                 setFirstVideoLoaded(true);
@@ -616,7 +626,8 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   aria-hidden={idx >= categories.length || undefined}
                   onClick={() => onOpenDictionary(c.name)}
                 >
-                  {c.name} ({c.count})
+                  <span className="lp-hs__strip-name">{c.name}</span>
+                  <span className="lp-hs__strip-cnt">{c.count}</span>
                 </button>
               ))}
             </div>
@@ -727,10 +738,6 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 ))}
               </div>
-              <svg className="lp-flow__conduit" viewBox="0 0 120 12" fill="none" aria-hidden="true">
-                <path d="M2 6 H118" stroke="var(--accent)" strokeWidth="1.5" strokeDasharray="4 4" />
-                <circle cx="114" cy="6" r="2.5" fill="var(--accent)" />
-              </svg>
             </div>
 
             <div className="lp-flow__grid">
@@ -1102,42 +1109,44 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* ══ Why Section ══════════════════════════════════════════════════ */}
       <Band id="why" className="lp-band--why" railClassName="lp-why" label="Two-way translation">
-        <div className="lp-why__dots" aria-hidden="true" />
-        <HandConstellation />
-        <motion.div
-          className="lp-why__inner"
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={VIEWPORT_REVEAL}
-          transition={{ duration: 0.5, ease: REVEAL_EASE }}
-        >
-          <h2 className="lp-why__heading">Why two-way translation matters</h2>
-          <p className="lp-why__lede">
-            Connecting the hearing community and the estimated 1.53 million Filipinos with hearing disabilities (PSA 2023) through a unified, two-way translation interface.
-          </p>
+        <div className="lp-why__wrap" onMouseMove={trackWhySpot}>
+          <div className="lp-why__dots" aria-hidden="true" />
+          <div className="lp-why__spot" aria-hidden="true" />
+          <motion.div
+            className="lp-why__inner"
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={VIEWPORT_REVEAL}
+            transition={{ duration: 0.5, ease: REVEAL_EASE }}
+          >
+            <h2 className="lp-why__heading">Why two-way translation matters</h2>
+            <p className="lp-why__lede">
+              Connecting the hearing community and the estimated 1.53 million Filipinos with hearing disabilities (PSA 2023) through a unified, two-way translation interface.
+            </p>
 
-          <div className="lp-why__cols">
-            <article className="lp-why-col" onMouseMove={trackCardSpot}>
-              <h3>Expression</h3>
-              <p className="lp-why-col__sub">Text &amp; Voice → Sign Language</p>
-              <ul className="lp-why-col__list">
-                <li>Translates typed phrases or spoken microphone input into FSL or ASL sign sequences.</li>
-                <li>Applies 20-frame linear blending so transitions between signs stay clear and readable.</li>
-                <li>Includes an optional human reference video overlay alongside the skeleton canvas.</li>
-              </ul>
-            </article>
+            <div className="lp-why__cols">
+              <article className="lp-why-col" onMouseMove={trackCardSpot}>
+                <h3>Expression</h3>
+                <p className="lp-why-col__sub">Text &amp; Voice → Sign Language</p>
+                <ul className="lp-why-col__list">
+                  <li>Translates typed phrases or spoken microphone input into FSL or ASL sign sequences.</li>
+                  <li>Applies 20-frame linear blending so transitions between signs stay clear and readable.</li>
+                  <li>Includes an optional human reference video overlay alongside the skeleton canvas.</li>
+                </ul>
+              </article>
 
-            <article className="lp-why-col" onMouseMove={trackCardSpot}>
-              <h3>Recognition</h3>
-              <p className="lp-why-col__sub">Sign Language → Spoken / Written Text</p>
-              <ul className="lp-why-col__list">
-                <li>Extracts 543 MediaPipe Holistic landmarks on-device without specialized hardware.</li>
-                <li>Uses wrist movement spread checks to separate active signing from idle pauses.</li>
-                <li>Streams active sequences over WebSockets to Vision-Language decoding models.</li>
-              </ul>
-            </article>
-          </div>
-        </motion.div>
+              <article className="lp-why-col" onMouseMove={trackCardSpot}>
+                <h3>Recognition</h3>
+                <p className="lp-why-col__sub">Sign Language → Spoken / Written Text</p>
+                <ul className="lp-why-col__list">
+                  <li>Extracts 543 MediaPipe Holistic landmarks on-device without specialized hardware.</li>
+                  <li>Uses wrist movement spread checks to separate active signing from idle pauses.</li>
+                  <li>Streams active sequences over WebSockets to Vision-Language decoding models.</li>
+                </ul>
+              </article>
+            </div>
+          </motion.div>
+        </div>
       </Band>
 
       {/* ══ FAQ ═══════════════════════════════════════════════════════════ */}

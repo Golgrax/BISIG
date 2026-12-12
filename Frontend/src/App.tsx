@@ -67,12 +67,25 @@ const AppInner: React.FC = () => {
   const [dictionaryCategory, setDictionaryCategory] = useState<string>("All");
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode);
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    root.classList.toggle("dark", darkMode);
+    void root.offsetHeight;
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        root.classList.remove("theme-switching");
+      });
+    });
     try {
       localStorage.setItem("bisig_theme_pref", themePref);
     } catch {
       /* ignore storage errors */
     }
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
   }, [darkMode, themePref]);
 
   const fetchHistory = useCallback(async (userId: string) => {

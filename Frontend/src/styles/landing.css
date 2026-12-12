@@ -653,36 +653,32 @@
   max-width: 14ch;
 }
 
+.lp-title-line {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+  padding: 0.04em 0.04em 0.1em 0;
+  margin: -0.04em -0.04em -0.1em 0;
+}
+
+.lp-title-line > * {
+  display: inline-block;
+}
+
 .lp-shiny {
   position: relative;
   display: inline-block;
-  padding-bottom: 0.08em;
   font-family: var(--font-serif);
   font-style: italic;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  background: linear-gradient(115deg, var(--accent-ink) 0%, var(--accent) 55%, #0ea5e9 100%);
+  font-weight: 400;
+  font-size: 1.18em;
+  line-height: 0.96;
+  letter-spacing: -0.025em;
+  padding-right: 0.06em;
+  background: linear-gradient(125deg, var(--accent-ink) 0%, var(--accent) 58%, #38bdf8 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-}
-
-.lp-shiny::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0.02em;
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent), #38bdf8);
-  transform-origin: left center;
-  transform: scaleX(0);
-  animation: lp-underline 0.75s 0.35s var(--ease) forwards;
-}
-
-@keyframes lp-underline {
-  to { transform: scaleX(1); }
 }
 
 .lp-hs__lede {
@@ -712,39 +708,8 @@
   border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
-@keyframes lp-eq-bar {
-  0%, 100% { transform: scaleY(0.35); }
-  50% { transform: scaleY(1); }
-}
-
-.lp-eq {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 12px;
-}
-
-.lp-eq i {
-  display: block;
-  width: 2.5px;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--accent-ink);
-  transform-origin: bottom center;
-  animation: lp-eq-bar 0.9s ease-in-out infinite;
-}
-
-.lp-eq i:nth-child(2) { animation-delay: 0.2s; }
-.lp-eq i:nth-child(3) { animation-delay: 0.4s; }
-
-@keyframes lp-tok-pulse {
-  0%, 100% { opacity: 0.65; }
-  50% { opacity: 1; color: var(--accent-ink); }
-}
-
 .lp-tok-arrow {
   color: var(--fg-muted);
-  animation: lp-tok-pulse 2.2s ease-in-out infinite;
 }
 
 /* Interactive phrase ask bar */
@@ -837,6 +802,9 @@
 /* Hero stacked studio stage (right column) */
 .lp-hero-stage {
   position: relative;
+  --hx: 0;
+  --hy: 0;
+  perspective: 1100px;
 }
 
 .lp-hero-frame__depth {
@@ -857,7 +825,8 @@
   background: var(--card);
   box-shadow: var(--shadow-md);
   overflow: hidden;
-  transition: border-color 0.2s var(--ease);
+  transform: rotateX(calc(var(--hy) * -2deg)) rotateY(calc(var(--hx) * 2.5deg));
+  transition: border-color 0.2s var(--ease), transform 0.22s ease-out;
 }
 
 .lp-hero-frame::after {
@@ -1053,29 +1022,56 @@
 .lp-hs__strip button {
   position: relative;
   display: inline-flex;
-  align-items: center;
-  padding-right: 36px;
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 20px;
   white-space: nowrap;
   cursor: pointer;
-  font: 500 13px var(--font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   color: var(--fg-muted);
-  transition: color 0.2s ease;
+  transition: color 0.2s var(--ease), transform 0.2s var(--ease);
 }
 
-.lp-hs__strip button::after {
+.lp-hs__strip button::before {
   content: "";
   position: absolute;
-  right: 16px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  left: 20px;
+  right: 20px;
+  bottom: 0;
+  height: 1.5px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 0.24s var(--ease);
+}
+
+.lp-hs__strip-name {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: inherit;
+}
+
+.lp-hs__strip-cnt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.2s var(--ease);
 }
 
 .lp-hs__strip button:hover {
+  color: var(--fg);
+  transform: translateY(-1px);
+}
+
+.lp-hs__strip button:hover .lp-hs__strip-cnt {
   color: var(--accent-ink);
+}
+
+.lp-hs__strip button:hover::before {
+  transform: scaleX(1);
 }
 
 /* ═══ Stats ledger ═══════════════════════════════════════════════════════ */
@@ -1214,22 +1210,6 @@
   inset: 0;
   border-radius: 999px;
   background: var(--primary-accent);
-}
-
-@keyframes lp-conduit-flow {
-  from { stroke-dashoffset: 24; }
-  to { stroke-dashoffset: 0; }
-}
-
-.lp-flow__conduit {
-  width: 110px;
-  height: 12px;
-  opacity: 0.72;
-  flex-shrink: 0;
-}
-
-.lp-flow__conduit path {
-  animation: lp-conduit-flow 1.4s linear infinite;
 }
 
 .lp-seg-motion button[aria-pressed='true'] {
@@ -1557,11 +1537,16 @@
 .lp-why {
   position: relative;
   overflow: hidden;
+  padding: 0;
+}
+
+.lp-why__wrap {
+  position: relative;
   padding: 72px 48px;
 }
 
 @media (max-width: 900px) {
-  .lp-why {
+  .lp-why__wrap {
     padding: 52px 20px;
   }
 }
@@ -1578,28 +1563,29 @@
   background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
 }
 
-@keyframes lp-mesh-drift {
-  0%, 100% { transform: translateY(0) rotate(0deg); opacity: 0.24; }
-  50% { transform: translateY(-6px) rotate(1.5deg); opacity: 0.34; }
-}
-
-.lp-why__mesh {
+.lp-why__spot {
+  --why-spot: 320px circle at var(--wx, 50%) var(--wy, 45%);
   position: absolute;
-  right: -24px;
-  top: -18px;
-  width: 260px;
-  height: 260px;
-  color: #60a5fa;
+  inset: 0;
   pointer-events: none;
-  animation: lp-mesh-drift 7s ease-in-out infinite;
+  opacity: 0;
+  transition: opacity 0.25s var(--ease);
+  background:
+    radial-gradient(var(--why-spot), rgba(88, 166, 255, 0.14), transparent 70%),
+    linear-gradient(to right, rgba(88, 166, 255, 0.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(88, 166, 255, 0.16) 1px, transparent 1px);
+  background-size: auto, 36px 36px, 36px 36px;
+  -webkit-mask-image: radial-gradient(var(--why-spot), #000, transparent 76%);
+  mask-image: radial-gradient(var(--why-spot), #000, transparent 76%);
 }
 
-@media (max-width: 760px) {
-  .lp-why__mesh {
-    width: 180px;
-    height: 180px;
-    right: -30px;
-    top: -10px;
+.lp-why__wrap:hover .lp-why__spot {
+  opacity: 1;
+}
+
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  .lp-why__spot {
+    display: none;
   }
 }
 
