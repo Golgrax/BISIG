@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -86,31 +86,21 @@ const FAQS = [
 ];
 
 const RollingWord: React.FC<{ index: number }> = ({ index }) => {
-  const refs = useRef<(HTMLSpanElement | null)[]>([]);
-  const [width, setWidth] = useState<number>();
-
-  useLayoutEffect(() => {
-    const el = refs.current[index % CAPABILITIES.length];
-    if (el) setWidth(el.getBoundingClientRect().width);
-  }, [index]);
-
+  const current = CAPABILITIES[index % CAPABILITIES.length];
   return (
-    <span className="lp-roll" style={{ width }} aria-hidden="true">
-      <span
-        className="lp-roll__track"
-        style={{ transform: `translateY(-${(index % CAPABILITIES.length) * 1.5}em)` }}
-      >
-        {CAPABILITIES.map((word, i) => (
-          <span
-            key={word}
-            ref={(el) => {
-              refs.current[i] = el;
-            }}
-          >
-            {word}
-          </span>
-        ))}
-      </span>
+    <span className="lp-roll-wrap" aria-hidden="true">
+      <AnimatePresence mode="wait">
+        <motion.span
+          key={current}
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.24, ease: 'easeOut' }}
+          className="lp-roll-badge"
+        >
+          {current}
+        </motion.span>
+      </AnimatePresence>
     </span>
   );
 };
@@ -237,12 +227,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
 
               <h1 className="lp-hs__title">
                 Signs to Speech,{' '}
-                <em className="lp-shiny">
-                  Bridged.
-                  <svg viewBox="0 0 600 20" preserveAspectRatio="none" aria-hidden="true">
-                    <path d="M4 14 C 150 2, 300 4, 596 10" />
-                  </svg>
-                </em>
+                <em className="lp-shiny">Bridged.</em>
               </h1>
 
               <p className="lp-hs__lede">
@@ -308,9 +293,23 @@ const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             {/* Right: Framed sign clip player with buffered preloading & smooth crossfade */}
-            <div className="lp-hero-frame">
+            <motion.div
+              className="lp-hero-frame"
+              initial={{ opacity: 0, y: 14 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+            >
               <div className="lp-hero-frame__head">
-                <span className="badge badge-sage">{currentSample.category}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="badge badge-sage">{currentSample.category}</span>
+                  {!isPaused && (
+                    <span className="lp-eq" aria-hidden="true" title="Playing sample">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  )}
+                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <button
                     type="button"
@@ -433,7 +432,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                   Open in Dictionary
                 </button>
               </div>
-            </div>
+            </motion.div>
           </div>
 
           {/* Clickable Dictionary Categories Marquee */}
@@ -512,7 +511,15 @@ const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        {pipelineTab === 't2s' ? (
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={pipelineTab}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+          >
+            {pipelineTab === 't2s' ? (
           <div className="lp-flow">
             <div className="lp-flow__bar">
               <div className="lp-flow__shops" role="group" aria-label="Choose sample phrase">
@@ -585,7 +592,7 @@ const LandingPage: React.FC<LandingPageProps> = ({
                       <React.Fragment key={tok}>
                         <span className="badge badge-green">{tok}</span>
                         {idx < currentPhrase.tokens.length - 1 && (
-                          <span className="mono" style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                          <span className="mono lp-tok-arrow" style={{ fontSize: 11 }}>
                             +20 frames →
                           </span>
                         )}
@@ -717,7 +724,9 @@ const LandingPage: React.FC<LandingPageProps> = ({
               </article>
             </div>
           </div>
-        )}
+            )}
+          </motion.div>
+        </AnimatePresence>
       </Band>
 
       {/* ══ Interactive 4-Step Guide (Stepper) ════════════════════════════ */}
