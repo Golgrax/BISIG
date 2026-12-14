@@ -21,8 +21,16 @@ db.pragma('synchronous = NORMAL');
 db.pragma('cache_size = -2000');
 db.pragma('temp_store = FILE');
 
+const defaultJsonParser = bodyParser.json({ limit: '100kb' });
+const studioJsonParser = bodyParser.json({ limit: '16mb' });
+
 app.use(cors());
-app.use(bodyParser.json());
+app.use((req, res, next) => {
+  if (req.path === '/api/studio/submit' || req.path === '/api/studio/direct-push' || req.path === '/api/studio/review') {
+    return studioJsonParser(req, res, next);
+  }
+  return defaultJsonParser(req, res, next);
+});
 
 // Lightweight gzip compression for JSON payloads > 1 KB (faster API transfers on mobile/low-bandwidth)
 app.use((req, res, next) => {
@@ -98,6 +106,25 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id)
   );
+  CREATE TABLE IF NOT EXISTS animation_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    word TEXT NOT NULL,
+    lang TEXT DEFAULT 'fsl',
+    source_type TEXT DEFAULT 'manual',
+    notes TEXT DEFAULT '',
+    speed_scale REAL DEFAULT 1.0,
+    frame_count INTEGER NOT NULL,
+    frames_gz BLOB NOT NULL,
+    status TEXT DEFAULT 'PENDING',
+    reviewer_id INTEGER,
+    review_notes TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    reviewed_at DATETIME,
+    FOREIGN KEY(user_id) REFERENCES users(id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_animation_edits_status ON animation_edits(status, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_animation_edits_user ON animation_edits(user_id, id DESC);
 `);
 
 // Self-hosted zero-API SVG / Math anti-spam CAPTCHA store
@@ -814,13 +841,23 @@ app.get('/api/user-stats/:userId', (req, res) => {
       LIMIT ?
     `).all(userId, userId, historyLimit);
 
-    const points = historyCount * 10 + verifyCount * 50;
+    const studioEdits = db.prepare(`
+      SELECT id, word, lang, source_type, notes, speed_scale, frame_count, status, review_notes, created_at, reviewed_at
+      FROM animation_edits
+      WHERE user_id = ?
+      ORDER BY id DESC
+      LIMIT 100
+    `).all(userId);
+    const approvedStudioCount = studioEdits.filter((s) => s.status === 'APPROVED').length;
+
+    const points = historyCount * 10 + verifyCount * 50 + approvedStudioCount * 75;
     const level = Math.floor(points / 100) + 1;
 
     const leaderboard = db.prepare(`
       SELECT u.id,
         (SELECT COUNT(*) FROM history h WHERE h.user_id = u.id) * 10 +
-        (SELECT COUNT(*) FROM verifications v WHERE v.user_id = u.id) * 50 AS pts
+        (SELECT COUNT(*) FROM verifications v WHERE v.user_id = u.id) * 50 +
+        (SELECT COUNT(*) FROM animation_edits ae WHERE ae.user_id = u.id AND ae.status = 'APPROVED') * 75 AS pts
       FROM users u
       ORDER BY pts DESC, u.id ASC
     `).all();
@@ -844,6 +881,9 @@ app.get('/api/user-stats/:userId', (req, res) => {
       rank,
       level,
       feedbacks,
+      studioEdits,
+      studioEditsCount: studioEdits.length,
+      approvedStudioCount,
       recentHistory,
     });
   } catch (err) {
@@ -923,12 +963,23 @@ app.get('/api/admin/overview', (req, res) => {
       `)
       .all();
 
+    const studioPendingCount = db.prepare("SELECT COUNT(*) as count FROM animation_edits WHERE status = 'PENDING'").get().count;
+    const studioEdits = db.prepare(`
+      SELECT ae.id, ae.user_id, u.username, ae.word, ae.lang, ae.source_type, ae.notes,
+        ae.speed_scale, ae.frame_count, ae.status, ae.review_notes, ae.created_at, ae.reviewed_at
+      FROM animation_edits ae
+      JOIN users u ON ae.user_id = u.id
+      ORDER BY CASE WHEN ae.status = 'PENDING' THEN 0 ELSE 1 END, ae.id DESC
+      LIMIT 250
+    `).all();
+
     res.json({
       success: true,
       summary: {
         pendingCount: counts?.pendingCount || 0,
         approvedCount: counts?.approvedCount || 0,
         rejectedCount: counts?.rejectedCount || 0,
+        studioPendingCount: studioPendingCount || 0,
         pendingResetsCount: passwordResets.filter((r) => r.status === 'PENDING').length,
         totalUsers: users.length,
         adminUsers: users.filter((u) => u.is_admin).length,
@@ -942,6 +993,7 @@ app.get('/api/admin/overview', (req, res) => {
       users,
       unverifiedTerms,
       passwordResets,
+      studioEdits,
     });
   } catch (err) {
     res.status(500).json({ success: false, message: 'Failed to load admin overview' });
@@ -1104,6 +1156,297 @@ app.get('/api/establishments', (_req, res) => {
     res.json(JSON.parse(fs.readFileSync(path.join(__dirname, '../src/data/establishments.json'), 'utf8')));
   } catch (e) {
     res.json([]);
+  }
+});
+
+// Animation Studio Queue & Live VM2 Override Pipeline
+const VM_API_URL = (process.env.VM_API_URL || 'http://134.185.92.120:8000').replace(/\/$/, '');
+const OVERRIDE_SECRET = process.env.BISIG_OVERRIDE_SECRET || 'bisig-studio-internal-key-2026';
+
+const sanitizeStudioWord = (raw) => {
+  const clean = String(raw || '').toLowerCase().trim();
+  if (!clean || clean.length > 80 || !/^[a-z0-9\s\(\)]+$/.test(clean)) return null;
+  return clean;
+};
+
+const roundLandmarkList = (lms) => {
+  if (!Array.isArray(lms) || lms.length === 0) return null;
+  const out = [];
+  for (const lm of lms) {
+    if (!lm || typeof lm !== 'object') continue;
+    const item = {
+      x: Math.round((Number(lm.x) || 0) * 10000) / 10000,
+      y: Math.round((Number(lm.y) || 0) * 10000) / 10000,
+      z: Math.round((Number(lm.z) || 0) * 10000) / 10000,
+    };
+    if (lm.visibility !== undefined && lm.visibility !== null) {
+      item.visibility = Math.round((Number(lm.visibility) || 0) * 10000) / 10000;
+    }
+    out.push(item);
+  }
+  return out.length > 0 ? out : null;
+};
+
+const compactStudioFrames = (rawFrames) => {
+  if (!Array.isArray(rawFrames) || rawFrames.length === 0) {
+    throw new Error('Animation must contain at least 1 frame.');
+  }
+  if (rawFrames.length > 450) {
+    throw new Error('Animation cannot exceed 450 frames.');
+  }
+  const cleaned = [];
+  for (const frame of rawFrames) {
+    if (!frame || typeof frame !== 'object') continue;
+    cleaned.push({
+      pose: roundLandmarkList(frame.pose),
+      left_hand: roundLandmarkList(frame.left_hand),
+      right_hand: roundLandmarkList(frame.right_hand),
+      face: roundLandmarkList(frame.face),
+    });
+  }
+  if (cleaned.length === 0) {
+    throw new Error('No valid skeleton frames found in payload.');
+  }
+  return cleaned;
+};
+
+const pushFramesToVm2 = async ({ word, lang, frames }) => {
+  const response = await fetch(`${VM_API_URL}/skeleton-override`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-override-key': OVERRIDE_SECRET,
+    },
+    body: JSON.stringify({ word, lang, frames }),
+  });
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (!response.ok || !body?.success) {
+    throw new Error(body?.detail || body?.message || `Sign API rejected override (${response.status})`);
+  }
+  return body;
+};
+
+app.post('/api/studio/submit', (req, res) => {
+  const caller = getCallerUser(req) || (Number(req.body?.userId) > 0
+    ? db.prepare('SELECT id, username, is_admin FROM users WHERE id = ?').get(Number(req.body.userId))
+    : null);
+  if (!caller) {
+    return res.status(401).json({ success: false, message: 'Sign in required to submit studio edits.' });
+  }
+
+  const word = sanitizeStudioWord(req.body?.word);
+  if (!word) {
+    return res.status(400).json({ success: false, message: 'Enter a valid word (letters, numbers, spaces, parentheses).' });
+  }
+  const lang = req.body?.lang === 'asl' ? 'asl' : 'fsl';
+  const sourceType = ['manual', 'video_import', 'webcam', 'blank'].includes(req.body?.sourceType)
+    ? req.body.sourceType
+    : 'manual';
+  const notes = String(req.body?.notes || '').trim().slice(0, 400);
+  const speedScale = Math.min(Math.max(Number(req.body?.speedScale) || 1, 0.25), 2.5);
+
+  try {
+    const cleanedFrames = compactStudioFrames(req.body?.frames);
+    const gzBuffer = zlib.gzipSync(Buffer.from(JSON.stringify(cleanedFrames), 'utf8'));
+    const info = db
+      .prepare(
+        `INSERT INTO animation_edits
+          (user_id, word, lang, source_type, notes, speed_scale, frame_count, frames_gz, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+      )
+      .run(caller.id, word, lang, sourceType, notes, speedScale, cleanedFrames.length, gzBuffer);
+
+    return res.json({
+      success: true,
+      id: info.lastInsertRowid,
+      word,
+      lang,
+      frameCount: cleanedFrames.length,
+      status: 'PENDING',
+    });
+  } catch (err) {
+    return res.status(400).json({ success: false, message: err?.message || 'Could not save studio submission.' });
+  }
+});
+
+app.get('/api/studio/my-edits/:userId', (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isFinite(userId) || userId <= 0) {
+    return res.status(400).json({ success: false, message: 'Invalid user id' });
+  }
+  const rows = db
+    .prepare(
+      `SELECT id, word, lang, source_type, notes, speed_scale, frame_count, status, review_notes, created_at, reviewed_at
+       FROM animation_edits
+       WHERE user_id = ?
+       ORDER BY id DESC
+       LIMIT 100`,
+    )
+    .all(userId);
+  res.json({ success: true, edits: rows });
+});
+
+app.get('/api/studio/queue', (req, res) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+  const rows = db
+    .prepare(
+      `SELECT ae.id, ae.user_id, u.username, ae.word, ae.lang, ae.source_type, ae.notes,
+        ae.speed_scale, ae.frame_count, ae.status, ae.review_notes, ae.created_at, ae.reviewed_at
+       FROM animation_edits ae
+       JOIN users u ON ae.user_id = u.id
+       ORDER BY CASE WHEN ae.status = 'PENDING' THEN 0 ELSE 1 END, ae.id DESC
+       LIMIT 250`,
+    )
+    .all();
+  res.json({ success: true, edits: rows });
+});
+
+app.get('/api/studio/edit/:id', (req, res) => {
+  const caller = getCallerUser(req);
+  if (!caller) {
+    return res.status(401).json({ success: false, message: 'Sign in required' });
+  }
+  const editId = Number(req.params.id);
+  const row = db
+    .prepare(
+      `SELECT ae.*, u.username
+       FROM animation_edits ae
+       JOIN users u ON ae.user_id = u.id
+       WHERE ae.id = ?`,
+    )
+    .get(editId);
+  if (!row) {
+    return res.status(404).json({ success: false, message: 'Animation edit not found' });
+  }
+  if (!caller.is_admin && row.user_id !== caller.id && row.status !== 'APPROVED') {
+    return res.status(403).json({ success: false, message: 'Permission denied' });
+  }
+  try {
+    const frames = JSON.parse(zlib.gunzipSync(row.frames_gz).toString('utf8'));
+    return res.json({
+      success: true,
+      edit: {
+        id: row.id,
+        userId: row.user_id,
+        username: row.username,
+        word: row.word,
+        lang: row.lang,
+        sourceType: row.source_type,
+        notes: row.notes,
+        speedScale: row.speed_scale,
+        frameCount: row.frame_count,
+        status: row.status,
+        reviewNotes: row.review_notes,
+        createdAt: row.created_at,
+        reviewedAt: row.reviewed_at,
+        frames,
+      },
+    });
+  } catch {
+    return res.status(500).json({ success: false, message: 'Failed to decode saved animation frames.' });
+  }
+});
+
+app.post('/api/studio/review', async (req, res) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+
+  const editId = Number(req.body?.id);
+  const action = req.body?.action === 'APPROVE' ? 'APPROVE' : req.body?.action === 'REJECT' ? 'REJECT' : null;
+  const reviewNotes = String(req.body?.reviewNotes || '').trim().slice(0, 400);
+  if (!Number.isFinite(editId) || editId <= 0 || !action) {
+    return res.status(400).json({ success: false, message: 'Valid edit id and action required.' });
+  }
+
+  const row = db.prepare('SELECT * FROM animation_edits WHERE id = ?').get(editId);
+  if (!row) {
+    return res.status(404).json({ success: false, message: 'Animation edit not found.' });
+  }
+
+  if (action === 'REJECT') {
+    db.prepare(
+      "UPDATE animation_edits SET status = 'REJECTED', reviewer_id = ?, review_notes = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?",
+    ).run(admin.id, reviewNotes, editId);
+    return res.json({ success: true, id: editId, status: 'REJECTED' });
+  }
+
+  try {
+    let frames = Array.isArray(req.body?.frames)
+      ? compactStudioFrames(req.body.frames)
+      : JSON.parse(zlib.gunzipSync(row.frames_gz).toString('utf8'));
+    const nextGz = zlib.gzipSync(Buffer.from(JSON.stringify(frames), 'utf8'));
+
+    await pushFramesToVm2({ word: row.word, lang: row.lang, frames });
+
+    db.prepare(
+      `UPDATE animation_edits
+       SET status = 'APPROVED', reviewer_id = ?, review_notes = ?, frame_count = ?, frames_gz = ?, reviewed_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+    ).run(admin.id, reviewNotes, frames.length, nextGz, editId);
+
+    return res.json({
+      success: true,
+      id: editId,
+      word: row.word,
+      lang: row.lang,
+      frameCount: frames.length,
+      status: 'APPROVED',
+    });
+  } catch (err) {
+    return res.status(502).json({
+      success: false,
+      message: err?.message || 'Failed to push approved skeleton to sign server.',
+    });
+  }
+});
+
+app.post('/api/studio/direct-push', async (req, res) => {
+  const admin = requireAdminUser(req, res);
+  if (!admin) return;
+
+  const word = sanitizeStudioWord(req.body?.word);
+  if (!word) {
+    return res.status(400).json({ success: false, message: 'Enter a valid word (letters, numbers, spaces, parentheses).' });
+  }
+  const lang = req.body?.lang === 'asl' ? 'asl' : 'fsl';
+  const sourceType = ['manual', 'video_import', 'webcam', 'blank'].includes(req.body?.sourceType)
+    ? req.body.sourceType
+    : 'manual';
+  const notes = String(req.body?.notes || 'Admin direct studio push').trim().slice(0, 400);
+  const speedScale = Math.min(Math.max(Number(req.body?.speedScale) || 1, 0.25), 2.5);
+
+  try {
+    const cleanedFrames = compactStudioFrames(req.body?.frames);
+    await pushFramesToVm2({ word, lang, frames: cleanedFrames });
+
+    const gzBuffer = zlib.gzipSync(Buffer.from(JSON.stringify(cleanedFrames), 'utf8'));
+    const info = db
+      .prepare(
+        `INSERT INTO animation_edits
+          (user_id, word, lang, source_type, notes, speed_scale, frame_count, frames_gz, status, reviewer_id, review_notes, reviewed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, 'Direct admin push', CURRENT_TIMESTAMP)`,
+      )
+      .run(admin.id, word, lang, sourceType, notes, speedScale, cleanedFrames.length, gzBuffer, admin.id);
+
+    return res.json({
+      success: true,
+      id: info.lastInsertRowid,
+      word,
+      lang,
+      frameCount: cleanedFrames.length,
+      status: 'APPROVED',
+    });
+  } catch (err) {
+    return res.status(400).json({
+      success: false,
+      message: err?.message || 'Failed to publish animation override.',
+    });
   }
 });
 

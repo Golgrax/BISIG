@@ -11,6 +11,7 @@ const TranslatorPage = lazy(() => import("./components/TranslatorPage"));
 const DictionaryPage = lazy(() => import("./components/DictionaryPage"));
 const DirectoryPage = lazy(() => import("./components/DirectoryPage"));
 const ResearchPage = lazy(() => import("./components/ResearchPage"));
+const StudioPage = lazy(() => import("./components/studio/StudioPage"));
 const DashboardPage = lazy(() => import("./components/DashboardPage"));
 const AdminDashboard = lazy(() => import("./components/AdminDashboard"));
 
@@ -38,7 +39,16 @@ const AppInner: React.FC = () => {
       return null;
     }
   });
-  const [page, setPage] = useState<PageId>(() => (initialSharedSign ? "learn" : "home"));
+  const [initialStudioWord] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get("studio");
+    } catch {
+      return null;
+    }
+  });
+  const [page, setPage] = useState<PageId>(() =>
+    initialStudioWord ? "studio" : initialSharedSign ? "learn" : "home",
+  );
   const [themePref, setThemePref] = useState<ThemePref>(getInitialThemePref);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== "undefined" && !!window.matchMedia?.("(prefers-color-scheme: dark)").matches,
@@ -65,6 +75,11 @@ const AppInner: React.FC = () => {
 
   const [translatorPrefill, setTranslatorPrefill] = useState<TranslatorPrefill | null>(null);
   const [dictionaryCategory, setDictionaryCategory] = useState<string>("All");
+  const [studioPrefill, setStudioPrefill] = useState<{
+    word?: string | null;
+    lang?: "fsl" | "asl";
+    editId?: number | null;
+  } | null>(() => (initialStudioWord ? { word: initialStudioWord, lang: "fsl" } : null));
 
   const didMountThemeRef = useRef(false);
 
@@ -308,6 +323,12 @@ const AppInner: React.FC = () => {
     window.scrollTo({ top: 0, behavior: "auto" });
   };
 
+  const openStudio = (opts?: { word?: string | null; lang?: "fsl" | "asl"; editId?: number | null }) => {
+    setStudioPrefill(opts || { word: "you", lang: "fsl" });
+    setPage("studio");
+    window.scrollTo({ top: 0, behavior: "auto" });
+  };
+
   return (
     <div className="bisig-app">
       <Navbar
@@ -347,6 +368,7 @@ const AppInner: React.FC = () => {
               fetchHistory={fetchHistory}
               prefill={translatorPrefill}
               onConsumedPrefill={() => setTranslatorPrefill(null)}
+              onOpenStudio={(word, lang) => openStudio({ word, lang })}
             />
           )}
           {page === "learn" && (
@@ -355,6 +377,24 @@ const AppInner: React.FC = () => {
               initialSign={initialSharedSign}
               onOpenInTranslator={(word) =>
                 openTranslator({ text: word, lang: "fsl", format: "skeleton", tab: "t2s" })
+              }
+              onOpenStudio={(word) => openStudio({ word, lang: "fsl" })}
+            />
+          )}
+          {page === "studio" && (
+            <StudioPage
+              user={user}
+              initialWord={studioPrefill?.word}
+              initialLang={studioPrefill?.lang}
+              reviewEditId={studioPrefill?.editId}
+              onConsumedInitial={() => setStudioPrefill(null)}
+              onOpenAuth={() => {
+                setActivePanel("auth");
+                setAuthMode("login");
+                setIsPanelOpen(true);
+              }}
+              onTestInTranslator={(word, lang) =>
+                openTranslator({ text: word, lang, format: "avatar", tab: "t2s" })
               }
             />
           )}
@@ -367,6 +407,7 @@ const AppInner: React.FC = () => {
               onNavigate={setPage}
               onOpenTranslator={openTranslator}
               onOpenDictionary={openDictionary}
+              onOpenStudio={(opts) => openStudio(opts)}
               onOpenVerifyEmail={openVerifyEmailDrawer}
               onOpenAuth={() => {
                 setActivePanel("auth");
@@ -375,7 +416,13 @@ const AppInner: React.FC = () => {
               }}
             />
           )}
-          {page === "admin" && <AdminDashboard user={user} onNavigate={setPage} />}
+          {page === "admin" && (
+            <AdminDashboard
+              user={user}
+              onNavigate={setPage}
+              onOpenStudioEdit={(editId) => openStudio({ editId })}
+            />
+          )}
         </Suspense>
       </main>
 

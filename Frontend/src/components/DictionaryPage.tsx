@@ -15,6 +15,7 @@ import {
   Search,
   Share2,
   Shield,
+  Sliders,
   ThumbsDown,
   ThumbsUp,
   X,
@@ -33,12 +34,14 @@ interface DictionaryPageProps {
   initialCategory?: string;
   initialSign?: string | null;
   onOpenInTranslator?: (word: string) => void;
+  onOpenStudio?: (word: string) => void;
 }
 
 const DictionaryPage: React.FC<DictionaryPageProps> = ({
   initialCategory = "All",
   initialSign = null,
   onOpenInTranslator,
+  onOpenStudio,
 }) => {
   const toast = useToast();
 
@@ -765,6 +768,19 @@ const DictionaryPage: React.FC<DictionaryPageProps> = ({
                       }}
                     >
                       Open in Translator <ArrowRight size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                  {onOpenStudio && (
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      onClick={() => {
+                        const w = selectedWord.word;
+                        setSelectedWord(null);
+                        onOpenStudio(w);
+                      }}
+                    >
+                      <Sliders size={15} aria-hidden="true" /> Edit in Studio
                     </button>
                   )}
                   <a

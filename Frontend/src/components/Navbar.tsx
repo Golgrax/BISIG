@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import type { ThemePref } from '../App';
 
-export type PageId = 'home' | 'translator' | 'learn' | 'directory' | 'about' | 'dashboard' | 'admin';
+export type PageId = 'home' | 'translator' | 'learn' | 'studio' | 'directory' | 'about' | 'dashboard' | 'admin';
 
 interface NavbarProps {
   page: PageId;
@@ -54,6 +54,7 @@ const Navbar: React.FC<NavbarProps> = ({
     { id: 'home', label: 'Home' },
     { id: 'translator', label: 'Translator' },
     { id: 'learn', label: 'Dictionary' },
+    { id: 'studio', label: 'Studio' },
     { id: 'directory', label: 'Directory' },
     { id: 'about', label: 'Research' },
     ...(user ? [{ id: 'dashboard' as PageId, label: 'Dashboard' }] : []),

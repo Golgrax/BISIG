@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Compass, Mic, Play, Radio, StopCircle, X } from "lucide-react";
+import { Compass, Mic, Play, Radio, Sliders, StopCircle, X } from "lucide-react";
 import dictionaryData from "../data/fsl_dictionary.json";
 import SkeletonPlayer from "./SkeletonPlayer";
 import SignToText from "./SignToText";
@@ -142,6 +142,7 @@ interface TranslatorPageProps {
   fetchHistory: (userId: string) => void;
   prefill?: TranslatorPrefill | null;
   onConsumedPrefill?: () => void;
+  onOpenStudio?: (word: string, lang: "fsl" | "asl") => void;
 }
 
 const TranslatorPage: React.FC<TranslatorPageProps> = ({
@@ -150,6 +151,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   fetchHistory,
   prefill,
   onConsumedPrefill,
+  onOpenStudio,
 }) => {
   const toast = useToast();
 
@@ -945,9 +947,27 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                     {status}
                   </span>
                 </div>
-                <span className="mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
-                  {format === "video" ? "MP4" : format === "avatar" ? "3D · 30 FPS" : "30 FPS"}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  {onOpenStudio && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Open active sign in 3D Pose & Sign Studio"
+                      onClick={() => {
+                        const activeWord =
+                          refPlaylist[refIndex]?.word ||
+                          inputText.trim() ||
+                          "you";
+                        onOpenStudio(activeWord, lang);
+                      }}
+                    >
+                      <Sliders size={13} aria-hidden="true" /> Fix in Studio
+                    </button>
+                  )}
+                  <span className="mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
+                    {format === "video" ? "MP4" : format === "avatar" ? "3D · 30 FPS" : "30 FPS"}
+                  </span>
+                </div>
               </div>
 
               <div className="tr-viewport">

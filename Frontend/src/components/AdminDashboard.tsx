@@ -11,6 +11,7 @@ import {
   Search,
   Shield,
   ShieldOff,
+  Sliders,
   Users,
   Video,
   X,
@@ -22,11 +23,12 @@ import type { PageId } from "./Navbar";
 
 const LOCAL_API = "/api";
 
-type AdminTab = "queue" | "corpus" | "users" | "log";
+type AdminTab = "queue" | "studio" | "corpus" | "users" | "log";
 
 interface AdminDashboardProps {
   user?: any;
   onNavigate?: (page: PageId) => void;
+  onOpenStudioEdit?: (editId: number) => void;
 }
 
 const formatDateTime = (raw?: string) => {
@@ -41,7 +43,7 @@ const formatDateTime = (raw?: string) => {
   });
 };
 
-const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => {
+const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate, onOpenStudioEdit }) => {
   const toast = useToast();
   const [activeTab, setActiveTab] = useState<AdminTab>("queue");
   const [overview, setOverview] = useState<any>({
@@ -49,6 +51,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
       pendingCount: 0,
       approvedCount: 0,
       rejectedCount: 0,
+      studioPendingCount: 0,
       pendingResetsCount: 0,
       totalUsers: 0,
       adminUsers: 0,
@@ -62,6 +65,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
     users: [],
     unverifiedTerms: [],
     passwordResets: [],
+    studioEdits: [],
   });
   const [loading, setLoading] = useState(true);
   const [previewWord, setPreviewWord] = useState<string | null>(null);
@@ -127,6 +131,32 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  const handleReviewStudioEdit = async (id: number, word: string, action: "APPROVE" | "REJECT") => {
+    try {
+      const res = await fetch(`${LOCAL_API}/studio/review`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(userId ? { "x-user-id": String(userId) } : {}),
+        },
+        body: JSON.stringify({ id, action, adminUserId: userId }),
+      });
+      const data = await res.json();
+      if (res.ok && data?.success) {
+        toast.success(
+          action === "APPROVE"
+            ? `Approved & pushed live override for "${word}".`
+            : `Rejected animation submission #${id} for "${word}".`,
+        );
+        await loadOverview();
+      } else {
+        toast.error(data?.message || "Studio review failed.");
+      }
+    } catch {
+      toast.error("Studio review failed.");
+    }
+  };
 
   const handleAction = async (id: number, word: string, action: "APPROVE" | "REJECT") => {
     try {
@@ -495,6 +525,15 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
             onClick={() => setActiveTab("queue")}
           >
             Moderation queue ({pending.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "studio"}
+            aria-pressed={activeTab === "studio"}
+            onClick={() => setActiveTab("studio")}
+          >
+            Studio Edits ({summary.studioPendingCount || 0})
           </button>
           <button
             type="button"
@@ -1343,6 +1382,119 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 label="records"
               />
             </>
+          )}
+        </div>
+      )}
+
+      {/* Animation Studio Submissions Tab */}
+      {activeTab === "studio" && (
+        <div className="card" style={{ overflow: "hidden" }}>
+          <div
+            style={{
+              padding: "14px 18px",
+              borderBottom: "1px solid var(--border)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10,
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: "var(--text-base)" }}>3D Pose &amp; Sign Studio Queue</strong>
+              <p style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)", marginTop: 2 }}>
+                Inspect contributor-adjusted sign frames in 3D and approve overrides directly to the live translation engine.
+              </p>
+            </div>
+            {onNavigate && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate("studio")}>
+                <Sliders size={14} aria-hidden="true" /> Open Pose Studio
+              </button>
+            )}
+          </div>
+          {!Array.isArray(overview.studioEdits) || overview.studioEdits.length === 0 ? (
+            <div style={{ padding: "48px 24px", textAlign: "center", color: "var(--fg-muted)" }}>
+              <CheckCircle2 size={28} style={{ color: "var(--green-ink)", margin: "0 auto 10px" }} aria-hidden="true" />
+              <p style={{ fontSize: "var(--text-base)", fontWeight: 500, color: "var(--fg)" }}>
+                No studio animation edits submitted yet
+              </p>
+              <p style={{ fontSize: "var(--text-sm)", marginTop: 4 }}>
+                Submitted frame fixes from volunteers and admins appear here for 3D review and live push.
+              </p>
+            </div>
+          ) : (
+            <div className="scroll-x">
+              <table className="bsg-tbl">
+                <thead>
+                  <tr>
+                    <th>Word</th>
+                    <th>Lang</th>
+                    <th>Submitter</th>
+                    <th>Frames</th>
+                    <th>Source / Notes</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: "right" }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {overview.studioEdits.map((se: any) => (
+                    <tr key={se.id}>
+                      <td style={{ fontWeight: 600 }}>{se.word}</td>
+                      <td className="mono">{String(se.lang || "fsl").toUpperCase()}</td>
+                      <td>{se.username}</td>
+                      <td className="mono">{se.frame_count}</td>
+                      <td style={{ color: "var(--fg-muted)", maxWidth: 260 }}>
+                        {se.notes || se.source_type || "manual"}
+                      </td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            se.status === "APPROVED"
+                              ? "badge-green"
+                              : se.status === "REJECTED"
+                              ? "badge-red"
+                              : "badge-amber"
+                          }`}
+                        >
+                          {se.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
+                          {onOpenStudioEdit && (
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => onOpenStudioEdit(se.id)}
+                            >
+                              <Sliders size={13} aria-hidden="true" /> Inspect in 3D
+                            </button>
+                          )}
+                          {se.status === "PENDING" && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => handleReviewStudioEdit(se.id, se.word, "APPROVE")}
+                              >
+                                <Check size={13} aria-hidden="true" /> Push Live
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => handleReviewStudioEdit(se.id, se.word, "REJECT")}
+                              >
+                                <X size={13} aria-hidden="true" /> Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}

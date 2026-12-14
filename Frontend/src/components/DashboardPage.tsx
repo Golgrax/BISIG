@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Sliders,
   TrendingUp,
 } from "lucide-react";
 import { TiltCard } from "./TiltCard";
@@ -32,6 +33,7 @@ interface DashboardPageProps {
   onNavigate?: (page: PageId) => void;
   onOpenTranslator?: (prefill?: TranslatorPrefill) => void;
   onOpenDictionary?: (category?: string) => void;
+  onOpenStudio?: (opts?: { word?: string; lang?: "fsl" | "asl"; editId?: number }) => void;
   onOpenVerifyEmail?: () => void;
   onOpenAuth?: () => void;
 }
@@ -58,6 +60,7 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
   onOpenTranslator,
   onOpenDictionary,
+  onOpenStudio,
   onOpenVerifyEmail,
   onOpenAuth,
 }) => {
@@ -402,6 +405,13 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
               onClick={() => (onOpenDictionary ? onOpenDictionary("Numbers") : onNavigate?.("learn"))}
             >
               <BookOpen size={14} aria-hidden="true" /> Review unverified signs
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => (onOpenStudio ? onOpenStudio({ word: "you" }) : onNavigate?.("studio"))}
+            >
+              <Sliders size={14} aria-hidden="true" /> Pose Studio
             </button>
             <button
               type="button"
@@ -835,6 +845,103 @@ const DashboardPage: React.FC<DashboardPageProps> = ({
           )}
         </section>
       </div>
+
+      {/* Animation Studio Edits */}
+      <section className="card" style={{ overflow: "hidden" }} aria-label="Studio animation edits">
+        <div
+          style={{
+            padding: "14px 18px",
+            borderBottom: "1px solid var(--border)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Sliders size={16} style={{ color: "var(--green-ink)" }} aria-hidden="true" />
+            <h2 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>3D Pose &amp; Sign Studio submissions</h2>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span className="mono" style={{ fontSize: 12, color: "var(--fg-muted)" }}>
+              {Array.isArray(stats.studioEdits) ? stats.studioEdits.length : 0} edits · {stats.approvedStudioCount || 0} live
+            </span>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => (onOpenStudio ? onOpenStudio({ word: "you" }) : onNavigate?.("studio"))}
+            >
+              <Sliders size={13} aria-hidden="true" /> Edit a sign
+            </button>
+          </div>
+        </div>
+        {!Array.isArray(stats.studioEdits) || stats.studioEdits.length === 0 ? (
+          <div style={{ padding: "28px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
+            <p style={{ fontSize: "var(--text-sm)", marginBottom: 12 }}>
+              No 3D pose fixes submitted yet. Open Pose Studio to refine frames or record webcam clips for any word.
+            </p>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => (onOpenStudio ? onOpenStudio({ word: "you" }) : onNavigate?.("studio"))}
+            >
+              Open 3D Pose Studio <ArrowRight size={13} aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <div className="scroll-x">
+            <table className="bsg-tbl">
+              <thead>
+                <tr>
+                  <th>Word</th>
+                  <th>Dataset</th>
+                  <th>Frames</th>
+                  <th>Status</th>
+                  <th>Notes</th>
+                  <th style={{ textAlign: "right" }}>Open</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.studioEdits.map((se: any) => (
+                  <tr key={se.id}>
+                    <td style={{ fontWeight: 600 }}>{se.word}</td>
+                    <td className="mono">{String(se.lang || "fsl").toUpperCase()}</td>
+                    <td className="mono">{se.frame_count}</td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          se.status === "APPROVED"
+                            ? "badge-green"
+                            : se.status === "REJECTED"
+                            ? "badge-red"
+                            : "badge-amber"
+                        }`}
+                      >
+                        {se.status}
+                      </span>
+                    </td>
+                    <td style={{ color: "var(--fg-muted)", maxWidth: 260 }}>
+                      {se.review_notes || se.notes || "—"}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      {onOpenStudio && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onOpenStudio({ editId: se.id })}
+                        >
+                          Open <ArrowRight size={13} aria-hidden="true" />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       {/* Account Security: Password & Recovery Key */}
       <div className="bsg-dash-split">

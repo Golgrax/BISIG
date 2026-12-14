@@ -15,7 +15,8 @@
 
 import os
 import json
-from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+import hmac
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -224,6 +225,49 @@ async def websocket_translate(websocket: WebSocket):
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+OVERRIDE_SECRET = os.environ.get("BISIG_OVERRIDE_SECRET", "bisig-studio-internal-key-2026")
+
+@app.get("/skeleton/{lang}/{word}")
+async def get_editable_skeleton(
+    request: Request,
+    lang: str,
+    word: str,
+    mode: str = Query("mixed", description="Mode: 'mixed' or 'pure'"),
+):
+    data = await video_service.get_editable_word_skeleton(word, lang=lang, mode=mode)
+    if not data:
+        raise HTTPException(status_code=404, detail=f"No skeleton data found for '{word}'")
+
+    host = request.headers.get("x-forwarded-host", request.headers.get("host", "localhost:8000"))
+    proto = request.headers.get("x-forwarded-proto", "http")
+    base_url = f"{proto}://{host}"
+    item_lang = data.get("lang", lang)
+    return {
+        "word": data["word"],
+        "lang": item_lang,
+        "frames": data["frames"],
+        "source": data.get("source", "skeleton_file"),
+        "url": f"{base_url}/videos/{item_lang}/{data['filename']}",
+        "remote_url": data.get("remote_url"),
+    }
+
+@app.post("/skeleton-override")
+async def save_skeleton_override_endpoint(
+    payload: dict = Body(...),
+    x_override_key: str | None = Header(default=None, alias="x-override-key"),
+):
+    if not x_override_key or not hmac.compare_digest(x_override_key, OVERRIDE_SECRET):
+        raise HTTPException(status_code=403, detail="Invalid override key")
+
+    word = str(payload.get("word") or "").strip()
+    lang = str(payload.get("lang") or "fsl").strip()
+    frames = payload.get("frames")
+    try:
+        res = await video_service.save_skeleton_override(word, lang, frames)
+        return {"success": True, **res}
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @app.websocket("/ws/match")

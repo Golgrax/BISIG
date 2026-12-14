@@ -109,6 +109,20 @@ async def get_or_fetch_video(word: str, lang: str = "asl", is_letter: bool = Fal
         remote_url = f"{base_url}{filename}".replace(" ", "%20")
         return {"word": word, "filename": filename, "type": "letter" if is_letter else "word", "lang": lang, "remote_url": remote_url}
 
+    # 1b. If a custom or edited skeleton JSON already exists on disk, serve it directly without fetching MP4
+    custom_skel_path = os.path.join(get_lang_dir(SKELETONS_DIR, lang), f"{word}.json")
+    if os.path.exists(custom_skel_path):
+        base_url = ASL_BASE_URL if lang == "asl" else FSL_BASE_URL
+        remote_url = f"{base_url}{filename}".replace(" ", "%20")
+        return {
+            "word": word,
+            "filename": filename,
+            "type": "letter" if is_letter else "word",
+            "lang": lang,
+            "remote_url": remote_url,
+            "custom_skeleton": True,
+        }
+
     # 2. Check cache to see if we've already marked it as non-existent for this lang
     cache_key = f"{lang}:{word}"
     if cache_key in _cache and _cache[cache_key] is None:
@@ -153,6 +167,118 @@ async def get_or_fetch_video(word: str, lang: str = "asl", is_letter: bool = Fal
     _cache[cache_key] = None
     save_cache(_cache)
     return None
+
+def _round_landmarks(lms):
+    if not isinstance(lms, list):
+        return None
+    out = []
+    for lm in lms:
+        if not isinstance(lm, dict):
+            continue
+        item = {
+            "x": round(float(lm.get("x", 0.0)), 4),
+            "y": round(float(lm.get("y", 0.0)), 4),
+            "z": round(float(lm.get("z", 0.0)), 4),
+        }
+        if "visibility" in lm and lm["visibility"] is not None:
+            item["visibility"] = round(float(lm["visibility"]), 4)
+        out.append(item)
+    return out if out else None
+
+def compact_skeleton_frames(frames):
+    if not isinstance(frames, list) or len(frames) == 0:
+        raise ValueError("Frames array must be non-empty")
+    if len(frames) > 600:
+        raise ValueError("Animation exceeds 600 frame maximum")
+    cleaned = []
+    for f in frames:
+        if not isinstance(f, dict):
+            continue
+        cleaned.append({
+            "pose": _round_landmarks(f.get("pose")),
+            "left_hand": _round_landmarks(f.get("left_hand")),
+            "right_hand": _round_landmarks(f.get("right_hand")),
+            "face": _round_landmarks(f.get("face")),
+        })
+    if not cleaned:
+        raise ValueError("No valid skeleton frames provided")
+    return cleaned
+
+async def save_skeleton_override(word: str, lang: str, frames: list):
+    clean_word = word.lower().strip()
+    clean_lang = (lang or "fsl").lower().strip()
+    if clean_lang not in ("fsl", "asl"):
+        raise ValueError("Language must be 'fsl' or 'asl'")
+    if not clean_word or not re.match(r'^[a-z0-9\s\(\)]+$', clean_word):
+        raise ValueError("Invalid word format (alphanumeric, spaces, parentheses only)")
+
+    cleaned_frames = compact_skeleton_frames(frames)
+    skel_dir = get_lang_dir(SKELETONS_DIR, clean_lang)
+    target_path = os.path.join(skel_dir, f"{clean_word}.json")
+    tmp_path = os.path.join(skel_dir, f".tmp_{clean_word}_{os.getpid()}.json")
+
+    async with aiofiles.open(tmp_path, mode='w') as f:
+        await f.write(json.dumps(cleaned_frames))
+    os.replace(tmp_path, target_path)
+
+    # Clear negative cache entry and stale pre-rendered skeleton video
+    cache_key = f"{clean_lang}:{clean_word}"
+    if cache_key in _cache and _cache[cache_key] is None:
+        _cache.pop(cache_key, None)
+        save_cache(_cache)
+
+    stale_vid = os.path.join(get_lang_dir(SKELETON_VIDEOS_DIR, clean_lang), f"{clean_word}_skeleton.webm")
+    if os.path.exists(stale_vid):
+        try:
+            os.remove(stale_vid)
+        except Exception:
+            pass
+
+    return {"word": clean_word, "lang": clean_lang, "frameCount": len(cleaned_frames)}
+
+async def get_editable_word_skeleton(word: str, lang: str = "fsl", mode: str = "mixed"):
+    clean_word = word.lower().strip()
+    clean_lang = (lang or "fsl").lower().strip()
+    if clean_lang not in ("fsl", "asl"):
+        clean_lang = "fsl"
+    if not clean_word or not re.match(r'^[a-z0-9\s\(\)]+$', clean_word):
+        return None
+
+    direct_path = os.path.join(get_lang_dir(SKELETONS_DIR, clean_lang), f"{clean_word}.json")
+    if os.path.exists(direct_path):
+        try:
+            async with aiofiles.open(direct_path, mode='r') as f:
+                content = await f.read()
+                if content.strip():
+                    return {
+                        "word": clean_word,
+                        "lang": clean_lang,
+                        "frames": json.loads(content),
+                        "filename": f"{clean_word}.mp4",
+                        "source": "skeleton_file",
+                    }
+        except Exception:
+            pass
+
+    # Fallback: resolve via standard lookup/extraction (supports Variant videos + ASL fallback in mixed mode)
+    vid = await get_or_fetch_video(clean_word, lang=clean_lang, is_letter=(len(clean_word) == 1))
+    if not vid and mode == "mixed":
+        other = "asl" if clean_lang == "fsl" else "fsl"
+        vid = await get_or_fetch_video(clean_word, lang=other, is_letter=(len(clean_word) == 1))
+    if not vid:
+        return None
+
+    skel = await get_skeleton_for_video(vid)
+    if not skel:
+        return None
+    return {
+        "word": vid["word"],
+        "lang": vid.get("lang", clean_lang),
+        "frames": skel,
+        "filename": vid.get("filename", f"{clean_word}.mp4"),
+        "remote_url": vid.get("remote_url"),
+        "source": "extracted",
+    }
 
 async def get_skeleton_for_video(video_info: dict):
     if not video_info:

@@ -1,0 +1,567 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Bip01PoseRetargeter, type PoseFrame } from '../artwork/poseRetargeter';
+import {
+  avatarToMpDelta,
+  cloneFrame,
+  moveJointMP,
+  rotateJointEuler,
+  stretchJointScale,
+  type StudioJointId,
+} from './studioMath';
+
+export type GizmoTool = 'select' | 'translate' | 'rotate' | 'scale';
+
+export interface StudioViewport3DProps {
+  frame: PoseFrame;
+  isPlaying: boolean;
+  selectedJoint: StudioJointId | null;
+  gizmoTool: GizmoTool;
+  showRig: boolean;
+  autoElbowIk: boolean;
+  onSelectJoint: (joint: StudioJointId | null) => void;
+  onLiveFrameChange: (updatedFrame: PoseFrame) => void;
+  onBeginStroke?: () => void;
+  onEndStroke?: () => void;
+}
+
+const JOINT_BONE_MAP: Record<StudioJointId, { boneName: string; label: string; color: number }> = {
+  L_WRIST: { boneName: 'Bip01 L Hand', label: 'Left Wrist / Hand', color: 0xf472b6 },
+  R_WRIST: { boneName: 'Bip01 R Hand', label: 'Right Wrist / Hand', color: 0x38bdf8 },
+  L_ELBOW: { boneName: 'Bip01 L Forearm', label: 'Left Elbow', color: 0xf9a8d4 },
+  R_ELBOW: { boneName: 'Bip01 R Forearm', label: 'Right Elbow', color: 0x7dd3fc },
+  L_SHOULDER: { boneName: 'Bip01 L UpperArm', label: 'Left Shoulder', color: 0x4ade80 },
+  R_SHOULDER: { boneName: 'Bip01 R UpperArm', label: 'Right Shoulder', color: 0x4ade80 },
+  HEAD: { boneName: 'Bip01 Head', label: 'Head & Face', color: 0xfbbf24 },
+  TORSO: { boneName: 'Bip01 Spine1', label: 'Torso / Spine', color: 0xa7f3d0 },
+};
+
+const RIG_BONE_PAIRS: Array<[StudioJointId, StudioJointId]> = [
+  ['TORSO', 'HEAD'],
+  ['TORSO', 'L_SHOULDER'],
+  ['TORSO', 'R_SHOULDER'],
+  ['L_SHOULDER', 'L_ELBOW'],
+  ['L_ELBOW', 'L_WRIST'],
+  ['R_SHOULDER', 'R_ELBOW'],
+  ['R_ELBOW', 'R_WRIST'],
+];
+
+const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
+  frame,
+  isPlaying,
+  selectedJoint,
+  gizmoTool,
+  showRig,
+  autoElbowIk,
+  onSelectJoint,
+  onLiveFrameChange,
+  onBeginStroke,
+  onEndStroke,
+}) => {
+  const hostRef = useRef<HTMLDivElement>(null);
+
+  const frameRef = useRef(frame);
+  const isPlayingRef = useRef(isPlaying);
+  const selectedJointRef = useRef(selectedJoint);
+  const gizmoToolRef = useRef(gizmoTool);
+  const showRigRef = useRef(showRig);
+  const autoIkRef = useRef(autoElbowIk);
+  const callbacksRef = useRef({
+    onSelectJoint,
+    onLiveFrameChange,
+    onBeginStroke,
+    onEndStroke,
+  });
+
+  frameRef.current = frame;
+  isPlayingRef.current = isPlaying;
+  selectedJointRef.current = selectedJoint;
+  gizmoToolRef.current = gizmoTool;
+  showRigRef.current = showRig;
+  autoIkRef.current = autoElbowIk;
+  callbacksRef.current = {
+    onSelectJoint,
+    onLiveFrameChange,
+    onBeginStroke,
+    onEndStroke,
+  };
+
+  const sceneRefs = useRef<{
+    cameraControls?: {
+      setView: (preset: 'front' | 'left' | 'right' | 'closeup') => void;
+      zoomBy: (delta: number) => void;
+    };
+    syncGizmoSelection?: () => void;
+  }>({});
+
+  // Sync gizmo attachment / mode whenever tool or selection updates
+  useEffect(() => {
+    sceneRefs.current.syncGizmoSelection?.();
+  }, [selectedJoint, gizmoTool, isPlaying]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let disposed = false;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    host.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0c1510');
+
+    const camera = new THREE.PerspectiveCamera(
+      38,
+      Math.max(1, host.clientWidth) / Math.max(1, host.clientHeight),
+      0.08,
+      30,
+    );
+    const orbitTarget = new THREE.Vector3(0, 1.28, 0.04);
+    camera.position.set(0, 1.35, 2.38);
+
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.target.copy(orbitTarget);
+    orbit.enableDamping = true;
+    orbit.dampingFactor = 0.08;
+    orbit.minDistance = 0.8;
+    orbit.maxDistance = 4.4;
+    orbit.maxPolarAngle = Math.PI * 0.72;
+    orbit.update();
+
+    // Subtle Blender/Roblox studio floor grid + soft tri-light rig
+    const grid = new THREE.GridHelper(4.4, 22, 0x2ea043, 0x1b2e23);
+    grid.position.y = 0.01;
+    scene.add(grid);
+
+    const hemi = new THREE.HemisphereLight('#f2fff6', '#1c2b22', 1.05);
+    scene.add(hemi);
+    const keyLight = new THREE.DirectionalLight('#fffbf0', 2.4);
+    keyLight.position.set(2.0, 3.0, 3.8);
+    scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight('#d7f7e3', 1.15);
+    fillLight.position.set(-1.8, 1.6, 3.0);
+    scene.add(fillLight);
+    const rimLight = new THREE.DirectionalLight('#7ee787', 1.4);
+    rimLight.position.set(-2.2, 2.3, -2.0);
+    scene.add(rimLight);
+
+    const tCtrl = new TransformControls(camera, renderer.domElement);
+    tCtrl.setSize(0.92);
+    const tHelper = tCtrl.getHelper();
+    tHelper.visible = false;
+    tHelper.traverse((obj: any) => {
+      obj.frustumCulled = false;
+      obj.renderOrder = 1005;
+      if (obj.material) {
+        obj.material.depthTest = false;
+        obj.material.depthWrite = false;
+      }
+    });
+    scene.add(tHelper);
+
+    const rigGroup = new THREE.Group();
+    scene.add(rigGroup);
+
+    const jointHandles = {} as Record<StudioJointId, THREE.Mesh>;
+    const jointGeo = new THREE.SphereGeometry(0.028, 14, 14);
+    (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
+      const cfg = JOINT_BONE_MAP[jId];
+      const mat = new THREE.MeshBasicMaterial({
+        color: cfg.color,
+        transparent: true,
+        opacity: 0.92,
+        depthTest: false,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(jointGeo, mat);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 999;
+      mesh.userData = { jointId: jId };
+      rigGroup.add(mesh);
+      jointHandles[jId] = mesh;
+    });
+
+    // Rig bone connector lines
+    const linePositions = new Float32Array(RIG_BONE_PAIRS.length * 6);
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0x5fd39a,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const rigLines = new THREE.LineSegments(lineGeo, lineMat);
+    rigLines.frustumCulled = false;
+    rigLines.renderOrder = 998;
+    rigGroup.add(rigLines);
+
+    let retargeter: Bip01PoseRetargeter | null = null;
+    let modelRoot: THREE.Object3D | null = null;
+    const boneObjects: Partial<Record<StudioJointId, THREE.Object3D>> = {};
+
+    let isDraggingGizmo = false;
+    const dragPrevPos = new THREE.Vector3();
+    const dragPrevQuat = new THREE.Quaternion();
+    const dragPrevScale = new THREE.Vector3(1, 1, 1);
+    const workingPos = new THREE.Vector3();
+
+    const syncGizmoSelection = () => {
+      const sel = selectedJointRef.current;
+      const tool = gizmoToolRef.current;
+      const playing = isPlayingRef.current;
+      const canGizmo = Boolean(sel && tool !== 'select' && !playing && modelRoot);
+      if (canGizmo && sel) {
+        const proxy = jointHandles[sel];
+        if (proxy) {
+          tCtrl.setMode(tool as 'translate' | 'rotate' | 'scale');
+          tCtrl.attach(proxy);
+          tHelper.visible = true;
+          return;
+        }
+      }
+      tCtrl.detach();
+      tHelper.visible = false;
+    };
+    sceneRefs.current.syncGizmoSelection = syncGizmoSelection;
+
+    tCtrl.addEventListener('dragging-changed', (ev: any) => {
+      const dragging = Boolean(ev.value);
+      isDraggingGizmo = dragging;
+      orbit.enabled = !dragging;
+
+      const sel = selectedJointRef.current;
+      if (dragging && sel && jointHandles[sel]) {
+        const proxy = jointHandles[sel];
+        dragPrevPos.copy(proxy.position);
+        dragPrevQuat.copy(proxy.quaternion);
+        dragPrevScale.copy(proxy.scale);
+        callbacksRef.current.onBeginStroke?.();
+      } else if (!dragging) {
+        if (sel && jointHandles[sel]) {
+          jointHandles[sel].scale.set(1, 1, 1);
+          jointHandles[sel].quaternion.identity();
+        }
+        callbacksRef.current.onEndStroke?.();
+      }
+    });
+
+    tCtrl.addEventListener('objectChange', () => {
+      if (!isDraggingGizmo || !retargeter) return;
+      const sel = selectedJointRef.current;
+      const tool = gizmoToolRef.current;
+      if (!sel || !jointHandles[sel]) return;
+      const proxy = jointHandles[sel];
+      const curFrame = frameRef.current;
+
+      if (tool === 'translate') {
+        const deltaWorld = proxy.position.clone().sub(dragPrevPos);
+        if (deltaWorld.lengthSq() > 1e-10) {
+          const { dx, dy, dz } = avatarToMpDelta(curFrame.pose, deltaWorld.x, deltaWorld.y, deltaWorld.z);
+          const nextFrame = moveJointMP(curFrame, sel, dx, dy, dz, autoIkRef.current);
+          dragPrevPos.copy(proxy.position);
+          frameRef.current = nextFrame;
+          retargeter.applyFrame(nextFrame, 1);
+          callbacksRef.current.onLiveFrameChange(nextFrame);
+        }
+      } else if (tool === 'rotate') {
+        const qDelta = dragPrevQuat.clone().invert().multiply(proxy.quaternion);
+        const euler = new THREE.Euler().setFromQuaternion(qDelta, 'XYZ');
+        if (Math.abs(euler.x) + Math.abs(euler.y) + Math.abs(euler.z) > 1e-5) {
+          const nextFrame = rotateJointEuler(curFrame, sel, euler.x, euler.y, euler.z);
+          dragPrevQuat.copy(proxy.quaternion);
+          frameRef.current = nextFrame;
+          retargeter.applyFrame(nextFrame, 1);
+          callbacksRef.current.onLiveFrameChange(nextFrame);
+        }
+      } else if (tool === 'scale') {
+        const avgPrev = Math.max(0.05, (dragPrevScale.x + dragPrevScale.y + dragPrevScale.z) / 3);
+        const avgNow = Math.max(0.05, (proxy.scale.x + proxy.scale.y + proxy.scale.z) / 3);
+        const relFactor = avgNow / avgPrev;
+        if (Math.abs(relFactor - 1) > 1e-4) {
+          const nextFrame = stretchJointScale(curFrame, sel, relFactor);
+          dragPrevScale.copy(proxy.scale);
+          frameRef.current = nextFrame;
+          retargeter.applyFrame(nextFrame, 1);
+          callbacksRef.current.onLiveFrameChange(nextFrame);
+        }
+      }
+    });
+
+    // Click picking for joint handles
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let downPt = { x: 0, y: 0 };
+
+    const onPointerDown = (e: PointerEvent) => {
+      downPt = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (isDraggingGizmo || tCtrl.axis !== null) return;
+      const moved = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
+      if (moved > 5) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const handles = Object.values(jointHandles);
+      const hits = raycaster.intersectObjects(handles, false);
+      if (hits.length > 0) {
+        const jId = hits[0].object.userData?.jointId as StudioJointId | undefined;
+        if (jId) {
+          callbacksRef.current.onSelectJoint(jId);
+        }
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    sceneRefs.current.cameraControls = {
+      setView: (preset) => {
+        if (preset === 'front') {
+          orbitTarget.set(0, 1.28, 0.04);
+          camera.position.set(0, 1.35, 2.38);
+        } else if (preset === 'left') {
+          orbitTarget.set(0, 1.28, 0.04);
+          camera.position.set(2.15, 1.35, 0.62);
+        } else if (preset === 'right') {
+          orbitTarget.set(0, 1.28, 0.04);
+          camera.position.set(-2.15, 1.35, 0.62);
+        } else if (preset === 'closeup') {
+          orbitTarget.set(0, 1.28, 0.14);
+          camera.position.set(0, 1.32, 1.32);
+        }
+        orbit.target.copy(orbitTarget);
+        orbit.update();
+      },
+      zoomBy: (delta) => {
+        const dir = camera.position.clone().sub(orbit.target);
+        const len = dir.length();
+        const nextLen = Math.min(4.4, Math.max(0.8, len + delta));
+        dir.normalize().multiplyScalar(nextLen);
+        camera.position.copy(orbit.target).add(dir);
+        orbit.update();
+      },
+    };
+
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    loader.load('/models/business-man.glb', (gltf) => {
+      if (disposed) return;
+      const root = gltf.scene;
+      modelRoot = root;
+      const box = new THREE.Box3().setFromObject(root);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const scale = size.y > 0.001 ? 1.88 / size.y : 1;
+      root.scale.setScalar(scale);
+      root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.frustumCulled = false;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((m: any) => {
+            if (m && 'roughness' in m) {
+              m.roughness = Math.max(0.55, m.roughness ?? 0.65);
+            }
+          });
+        }
+      });
+
+      retargeter = new Bip01PoseRetargeter(root);
+      (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
+        const bName = JOINT_BONE_MAP[jId].boneName;
+        boneObjects[jId] =
+          root.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(bName)) ??
+          root.getObjectByName(bName);
+      });
+
+      scene.add(root);
+      retargeter.applyFrame(frameRef.current, 1);
+      root.updateMatrixWorld(true);
+      (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
+        const bone = boneObjects[jId];
+        if (bone && jointHandles[jId]) {
+          bone.getWorldPosition(workingPos);
+          jointHandles[jId].position.copy(workingPos);
+        }
+      });
+      syncGizmoSelection();
+    });
+
+    const updateSize = () => {
+      const w = Math.max(1, host.clientWidth);
+      const h = Math.max(1, host.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(host);
+
+    let rafId = 0;
+    const renderTick = () => {
+      if (disposed) return;
+      rafId = requestAnimationFrame(renderTick);
+
+      if (retargeter && modelRoot) {
+        if (!isDraggingGizmo) {
+          retargeter.applyFrame(frameRef.current, isPlayingRef.current ? 0.58 : 0.92);
+        }
+        modelRoot.updateMatrixWorld(true);
+
+        const sel = selectedJointRef.current;
+        const tool = gizmoToolRef.current;
+        const showHandles = showRigRef.current && !isPlayingRef.current;
+        rigGroup.visible = showHandles || Boolean(sel && !isPlayingRef.current);
+
+        (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
+          const bone = boneObjects[jId];
+          const handle = jointHandles[jId];
+          if (!bone || !handle) return;
+          if (!(isDraggingGizmo && sel === jId)) {
+            bone.getWorldPosition(workingPos);
+            handle.position.copy(workingPos);
+            if (!isDraggingGizmo) {
+              handle.quaternion.identity();
+              handle.scale.set(1, 1, 1);
+            }
+          }
+          const isSelected = sel === jId;
+          handle.visible = showHandles || isSelected;
+          const mat = handle.material as THREE.MeshBasicMaterial;
+          if (isSelected) {
+            handle.scale.setScalar(tool === 'scale' && isDraggingGizmo ? handle.scale.x : 1.32);
+            mat.color.setHex(0xffffff);
+            mat.opacity = 1;
+          } else {
+            mat.color.setHex(JOINT_BONE_MAP[jId].color);
+            mat.opacity = 0.85;
+          }
+        });
+
+        const posAttr = lineGeo.getAttribute('position') as THREE.BufferAttribute;
+        RIG_BONE_PAIRS.forEach(([a, b], idx) => {
+          const ha = jointHandles[a];
+          const hb = jointHandles[b];
+          if (ha && hb) {
+            posAttr.setXYZ(idx * 2, ha.position.x, ha.position.y, ha.position.z);
+            posAttr.setXYZ(idx * 2 + 1, hb.position.x, hb.position.y, hb.position.z);
+          }
+        });
+        posAttr.needsUpdate = true;
+      }
+
+      orbit.update();
+      renderer.render(scene, camera);
+    };
+    rafId = requestAnimationFrame(renderTick);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      tCtrl.detach();
+      tCtrl.dispose();
+      orbit.dispose();
+      jointGeo.dispose();
+      lineGeo.dispose();
+      lineMat.dispose();
+      Object.values(jointHandles).forEach((m) => (m.material as THREE.Material).dispose());
+      renderer.dispose();
+      if (renderer.domElement.parentNode === host) {
+        host.removeChild(renderer.domElement);
+      }
+      void cloneFrame;
+    };
+  }, []);
+
+  return (
+    <div ref={hostRef} className="studio-viewport-3d">
+      <div className="studio-viewport-hud-tl">
+        <span>Drag axes to move, rotate, or stretch · Click joint spheres to select</span>
+      </div>
+      <div className="studio-viewport-hud-bl" aria-label="Camera presets">
+        <button
+          type="button"
+          className="studio-hud-btn"
+          onClick={() => sceneRefs.current.cameraControls?.setView('front')}
+        >
+          Front
+        </button>
+        <button
+          type="button"
+          className="studio-hud-btn"
+          onClick={() => sceneRefs.current.cameraControls?.setView('left')}
+        >
+          L-Side
+        </button>
+        <button
+          type="button"
+          className="studio-hud-btn"
+          onClick={() => sceneRefs.current.cameraControls?.setView('right')}
+        >
+          R-Side
+        </button>
+        <button
+          type="button"
+          className="studio-hud-btn"
+          onClick={() => sceneRefs.current.cameraControls?.setView('closeup')}
+        >
+          Hands
+        </button>
+      </div>
+      <div className="studio-viewport-hud-br" aria-label="Viewport zoom controls">
+        <button
+          type="button"
+          className="studio-hud-btn"
+          title="Zoom in"
+          onClick={() => sceneRefs.current.cameraControls?.zoomBy(-0.35)}
+        >
+          <ZoomIn size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="studio-hud-btn"
+          title="Zoom out"
+          onClick={() => sceneRefs.current.cameraControls?.zoomBy(0.35)}
+        >
+          <ZoomOut size={13} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="studio-hud-btn"
+          title="Reset camera"
+          onClick={() => sceneRefs.current.cameraControls?.setView('front')}
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export default StudioViewport3D;

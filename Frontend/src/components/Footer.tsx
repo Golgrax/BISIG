@@ -50,6 +50,11 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
                   </button>
                 </li>
                 <li>
+                  <button type="button" className="lp-foot__link" onClick={() => navigate('studio')}>
+                    3D Pose Studio
+                  </button>
+                </li>
+                <li>
                   <button type="button" className="lp-foot__link" onClick={() => navigate('directory')}>
                     Sign-Link Directory
                   </button>
