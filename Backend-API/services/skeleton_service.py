@@ -74,10 +74,11 @@ def _is_valid_hand(hand):
         return False
     wrist, mid = hand[0], hand[9]
     dx, dy = mid["x"] - wrist["x"], mid["y"] - wrist["y"]
-    if (dx * dx + dy * dy) ** 0.5 <= 0.012:
+    dz = mid.get("z", 0) - wrist.get("z", 0)
+    if (dx * dx + dy * dy + dz * dz) ** 0.5 <= 0.012:
         return False
     t, p = hand[4], hand[20]
-    return abs(t["x"] - p["x"]) > 0.002 or abs(t["y"] - p["y"]) > 0.002
+    return abs(t["x"] - p["x"]) > 0.002 or abs(t["y"] - p["y"]) > 0.002 or abs(t.get("z", 0) - p.get("z", 0)) > 0.002
 
 
 def _anchor_hand_to_wrist(hand, wrist):

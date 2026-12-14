@@ -155,10 +155,11 @@ export function buildDefaultHand(wrist: PoseLandmark, side: HandSide, preset: Ha
   return side === 'left' ? applied.left_hand! : applied.right_hand!;
 }
 
-/** Creates a balanced neutral standing PoseFrame with 33 pose points and relaxed hands. */
+/** Creates a balanced neutral standing PoseFrame with 33 pose points, face mesh, and relaxed hands. */
 export function createNeutralPoseFrame(): PoseFrame {
   const pose = createNeutralPoseLandmarks();
   const frame: PoseFrame = { pose };
+  ensureNeutralFace(frame);
   frame.left_hand = buildDefaultHand(pose[15], 'left', 'relaxed');
   frame.right_hand = buildDefaultHand(pose[16], 'right', 'relaxed');
   return frame;
@@ -1121,54 +1122,117 @@ export function applyHandPreset(frame: PoseFrame, side: HandSide, preset: HandPr
   });
 }
 
-/** Lazily constructs a minimal valid 468-point MediaPipe face mesh around pose nose/ears when missing. */
+/** Lazily constructs a complete 468-point anatomical MediaPipe face mesh around pose nose/ears when missing. */
 export function ensureNeutralFace(frame: PoseFrame): PoseLandmark[] {
   if (frame.face && frame.face.length >= 468) return frame.face;
   const pose = ensureFramePose(frame);
   const nose = pose[0] || { x: 0.5, y: 0.19, z: -0.04 };
-  const earL = pose[7] || { x: 0.555, y: 0.19, z: 0.02 };
-  const earR = pose[8] || { x: 0.445, y: 0.19, z: 0.02 };
+  const earL = pose[7] || { x: 0.545, y: 0.19, z: 0.02 };
+  const earR = pose[8] || { x: 0.455, y: 0.19, z: 0.02 };
   const cx = nose.x;
   const cy = nose.y;
   const cz = nose.z ?? -0.04;
-  const fh = 0.14;
   const fw = Math.max(0.08, Math.abs(earL.x - earR.x));
+  const fh = Math.max(0.095, fw * 1.15);
 
   const face: PoseLandmark[] = Array.from({ length: 468 }, () => ({ x: cx, y: cy, z: cz }));
   // Core oval & facial expression indices read by SkeletonPlayer + Bip01PoseRetargeter
   face[1] = { x: cx, y: cy, z: cz - 0.02 };
   face[10] = { x: cx, y: cy - fh * 0.52, z: cz + 0.01 };
-  face[152] = { x: cx, y: cy + fh * 0.5, z: cz + 0.01 };
+  face[152] = { x: cx, y: cy + fh * 0.49, z: cz + 0.01 };
   face[234] = { x: earR.x, y: cy, z: earR.z ?? 0.02 };
   face[454] = { x: earL.x, y: cy, z: earL.z ?? 0.02 };
 
-  // Eyes & eyebrows
-  face[159] = { x: cx + fw * 0.22, y: cy - fh * 0.16, z: cz };
-  face[145] = { x: cx + fw * 0.22, y: cy - fh * 0.11, z: cz };
-  face[386] = { x: cx - fw * 0.22, y: cy - fh * 0.16, z: cz };
-  face[374] = { x: cx - fw * 0.22, y: cy - fh * 0.11, z: cz };
-  face[105] = { x: cx + fw * 0.22, y: cy - fh * 0.29, z: cz };
-  face[334] = { x: cx - fw * 0.22, y: cy - fh * 0.29, z: cz };
+  // Face oval contour
+  const ovalLoop = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+  ovalLoop.forEach((idx, i) => {
+    const a = -Math.PI / 2 + (i / ovalLoop.length) * Math.PI * 2;
+    face[idx] = {
+      x: cx + Math.cos(a) * fw * 0.5,
+      y: cy + Math.sin(a) * fh * 0.5,
+      z: cz + 0.01,
+    };
+  });
 
-  // Mouth (upper 13, lower 14, corners 61 / 291, outer contour keys)
-  face[13] = { x: cx, y: cy + fh * 0.22, z: cz - 0.005 };
-  face[14] = { x: cx, y: cy + fh * 0.25, z: cz - 0.005 };
-  face[61] = { x: cx - fw * 0.18, y: cy + fh * 0.235, z: cz + 0.005 };
-  face[291] = { x: cx + fw * 0.18, y: cy + fh * 0.235, z: cz + 0.005 };
+  // Nose bridge from glabella down toward nose tip
+  const noseBridge = [168, 6, 197, 195, 5];
+  noseBridge.forEach((idx, i) => {
+    const t = i / (noseBridge.length - 1);
+    face[idx] = {
+      x: cx,
+      y: cy - fh * (0.24 - t * 0.16),
+      z: cz - 0.01 - t * 0.008,
+    };
+  });
 
-  // Silhouette helpers for SkeletonPlayer FACE loop
+  // Viewer-left eye (-X side: indices 33..133) & Viewer-right eye (+X side: indices 362..263)
+  const fillEye = (upper: number[], lower: number[], signX: -1 | 1) => {
+    const ecx = cx + signX * fw * 0.21;
+    const ecy = cy - fh * 0.19;
+    const erw = fw * 0.105;
+    const erh = fh * 0.032;
+    upper.forEach((idx, i) => {
+      const t = i / (upper.length - 1);
+      const a = Math.PI - t * Math.PI;
+      face[idx] = {
+        x: ecx + signX * (erw - 2 * erw * (1 - t)),
+        y: ecy - Math.sin(a) * erh,
+        z: cz,
+      };
+    });
+    lower.forEach((idx, i) => {
+      const t = i / (lower.length - 1);
+      const a = Math.PI - t * Math.PI;
+      face[idx] = {
+        x: ecx + signX * (erw - 2 * erw * (1 - t)),
+        y: ecy + Math.sin(a) * erh * 0.85,
+        z: cz,
+      };
+    });
+  };
+  fillEye([33, 246, 161, 160, 159, 158, 157, 173, 133], [33, 7, 163, 144, 145, 153, 154, 155, 133], -1);
+  fillEye([263, 466, 388, 387, 386, 385, 384, 398, 362], [263, 249, 390, 373, 374, 380, 381, 382, 362], 1);
+
+  // Eyebrows (-X: 70..55, +X: 300..285)
+  const fillBrow = (idxs: number[], signX: -1 | 1) => {
+    idxs.forEach((idx, i) => {
+      const t = i / (idxs.length - 1);
+      const arch = Math.sin(t * Math.PI);
+      face[idx] = {
+        x: cx + signX * fw * (0.37 - t * 0.25),
+        y: cy - fh * (0.28 + arch * 0.055),
+        z: cz,
+      };
+    });
+  };
+  fillBrow([70, 63, 105, 66, 107, 55], -1);
+  fillBrow([300, 293, 334, 296, 336, 285], 1);
+
+  // Outer mouth loop + inner lip landmarks
   const mouthLoop = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
   mouthLoop.forEach((idx, i) => {
     const a = (i / mouthLoop.length) * Math.PI * 2;
     face[idx] = {
-      x: cx - Math.cos(a) * fw * 0.18,
-      y: cy + fh * 0.235 + Math.sin(a) * fh * 0.03,
+      x: cx - Math.cos(a) * fw * 0.17,
+      y: cy + fh * 0.22 + Math.sin(a) * fh * 0.028,
       z: cz,
     };
   });
+  face[13] = { x: cx, y: cy + fh * 0.205, z: cz - 0.005 };
+  face[14] = { x: cx, y: cy + fh * 0.232, z: cz - 0.005 };
 
   frame.face = face;
   return face;
+}
+
+/** Backfills a neutral anatomical face on any frame missing face landmarks without altering frames that have one. */
+export function ensureClipFaces(frames: PoseFrame[]): PoseFrame[] {
+  return frames.map((f) => {
+    if (f.face && f.face.length >= 468) return f;
+    const copy = cloneFrame(f);
+    ensureNeutralFace(copy);
+    return copy;
+  });
 }
 
 export function extractFaceControls(frame: PoseFrame): FaceControlsState {

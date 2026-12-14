@@ -202,7 +202,68 @@ def compact_skeleton_frames(frames):
         })
     if not cleaned:
         raise ValueError("No valid skeleton frames provided")
-    return cleaned
+    return backfill_missing_faces(cleaned)
+
+
+_NEUTRAL_FACE_CACHE = None
+
+
+def _load_neutral_face_template():
+    global _NEUTRAL_FACE_CACHE
+    if _NEUTRAL_FACE_CACHE is not None:
+        return _NEUTRAL_FACE_CACHE
+    tpl_path = os.path.join(BASE_DIR, "neutral_pose.json")
+    try:
+        with open(tpl_path, "r") as f:
+            raw = json.load(f)
+        node = raw[0] if isinstance(raw, list) and raw else raw
+        face = node.get("face") or []
+        pose = node.get("pose") or []
+        if len(face) >= 468 and len(pose) >= 13:
+            sh_span = max(0.18, abs(pose[11]["x"] - pose[12]["x"]))
+            nose = face[1]
+            offsets = [
+                (pt["x"] - nose["x"], pt["y"] - nose["y"], pt.get("z", 0.0) - nose.get("z", 0.0))
+                for pt in face
+            ]
+            _NEUTRAL_FACE_CACHE = (sh_span, offsets)
+            return _NEUTRAL_FACE_CACHE
+    except Exception:
+        pass
+    _NEUTRAL_FACE_CACHE = False
+    return _NEUTRAL_FACE_CACHE
+
+
+def backfill_missing_faces(frames):
+    """Populates real MediaPipe 478-point face landmarks aligned to each frame's head when missing."""
+    if not isinstance(frames, list) or not frames:
+        return frames
+    tpl = _load_neutral_face_template()
+    if not tpl:
+        return frames
+    tpl_sh_span, offsets = tpl
+    for frame in frames:
+        if not isinstance(frame, dict):
+            continue
+        cur_face = frame.get("face")
+        if isinstance(cur_face, list) and len(cur_face) >= 468:
+            continue
+        pose = frame.get("pose") or []
+        nose = pose[0] if len(pose) > 0 and isinstance(pose[0], dict) else {"x": 0.5, "y": 0.19, "z": -0.04}
+        lsh = pose[11] if len(pose) > 11 and isinstance(pose[11], dict) else None
+        rsh = pose[12] if len(pose) > 12 and isinstance(pose[12], dict) else None
+        sh_span = max(0.14, abs(lsh["x"] - rsh["x"])) if (lsh and rsh) else 0.22
+        scale = sh_span / tpl_sh_span
+        nx, ny, nz = float(nose.get("x", 0.5)), float(nose.get("y", 0.19)), float(nose.get("z", -0.04))
+        frame["face"] = [
+            {
+                "x": round(nx + dx * scale, 4),
+                "y": round(ny + dy * scale, 4),
+                "z": round(nz * 0.0 + dz * scale - 0.02, 4),
+            }
+            for (dx, dy, dz) in offsets
+        ]
+    return frames
 
 async def save_skeleton_override(word: str, lang: str, frames: list):
     clean_word = word.lower().strip()
@@ -255,7 +316,7 @@ async def get_editable_word_skeleton(word: str, lang: str = "fsl", mode: str = "
                         return {
                             "word": clean_word,
                             "lang": clean_lang,
-                            "frames": json.loads(content),
+                            "frames": backfill_missing_faces(json.loads(content)),
                             "filename": f"{clean_word}.mp4",
                             "source": "skeleton_file",
                         }
@@ -318,7 +379,7 @@ async def get_skeleton_for_video(video_info: dict):
             async with aiofiles.open(skeleton_path, mode='r') as f:
                 content = await f.read()
                 if content.strip():
-                    return json.loads(content)
+                    return backfill_missing_faces(json.loads(content))
         except Exception as e:
             print(f"Error loading skeleton for {word}: {e}. Re-extracting...")
             try: os.remove(skeleton_path)

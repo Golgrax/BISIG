@@ -61,6 +61,7 @@ import {
   copyHandShapeToRange,
   createNeutralPoseFrame,
   createNeutralSequence,
+  ensureClipFaces,
   extractFaceControls,
   extractHandControls,
   healClipRotationsAndProportions,
@@ -226,7 +227,8 @@ function clampIdx(i: number, len: number): number {
 function timelineReducer(state: TimelineState, action: TimelineAction): TimelineState {
   switch (action.type) {
     case 'LOAD_CLIP': {
-      const f = action.frames.length > 0 ? action.frames : createNeutralSequence(28);
+      const baseFrames = action.frames.length > 0 ? action.frames : createNeutralSequence(28);
+      const f = ensureClipFaces(baseFrames);
       const kf = action.keyframes || [0, f.length - 1];
       return {
         frames: f,
@@ -1300,7 +1302,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       }
       dispatch({
         type: 'APPLY_MUTATION',
-        nextFrames: rawFrames,
+        nextFrames: ensureClipFaces(rawFrames),
         nextIdx: 0,
         nextKeyframes: [0, rawFrames.length - 1],
         label: `Import ${file.name}`,
@@ -1333,7 +1335,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setImportProgress({ active: true, pct, frames: fCount, error: '' });
         },
       });
-      const anchored = anchorHandsToWrists(extracted);
+      const anchored = ensureClipFaces(anchorHandsToWrists(extracted));
       dispatch({
         type: 'APPLY_MUTATION',
         nextFrames: anchored,
@@ -1474,7 +1476,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       toast.error('Record at least a few frames with your upper body visible first.');
       return;
     }
-    const cleanFrames = anchorHandsToWrists(recordedFrames);
+    const cleanFrames = ensureClipFaces(anchorHandsToWrists(recordedFrames));
     dispatch({
       type: 'APPLY_MUTATION',
       nextFrames: cleanFrames,
