@@ -41,10 +41,10 @@ var gzipPool = sync.Pool{
 
 type gzipResponseWriter struct {
 	gin.ResponseWriter
-	gz          *gzip.Writer
-	headerSent  bool
-	active      bool
-	wroteBody   bool
+	gz              *gzip.Writer
+	headerCommitted bool
+	active          bool
+	wroteBody       bool
 }
 
 func isCompressibleMime(ct string) bool {
@@ -61,27 +61,38 @@ func isCompressibleMime(ct string) bool {
 		strings.Contains(ct, "wasm")
 }
 
-func (g *gzipResponseWriter) WriteHeader(code int) {
-	if !g.headerSent {
-		g.headerSent = true
-		ct := g.Header().Get("Content-Type")
-		if code != http.StatusNotModified &&
-			code != http.StatusNoContent &&
-			code != http.StatusPartialContent &&
-			g.Header().Get("Content-Encoding") == "" &&
-			isCompressibleMime(ct) {
-			g.active = true
-			g.Header().Set("Content-Encoding", "gzip")
-			g.Header().Add("Vary", "Accept-Encoding")
-			g.Header().Del("Content-Length")
-		}
+func (g *gzipResponseWriter) commitCompression() {
+	if g.headerCommitted {
+		return
 	}
+	g.headerCommitted = true
+	code := g.Status()
+	ct := g.Header().Get("Content-Type")
+	if code != http.StatusNotModified &&
+		code != http.StatusNoContent &&
+		code != http.StatusPartialContent &&
+		g.Header().Get("Content-Encoding") == "" &&
+		isCompressibleMime(ct) {
+		g.active = true
+		g.Header().Set("Content-Encoding", "gzip")
+		g.Header().Add("Vary", "Accept-Encoding")
+		g.Header().Del("Content-Length")
+	}
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	// Gin's r.Static speculatively calls WriteHeader(404) before resetting to 200; wait until first write to decide gzip.
 	g.ResponseWriter.WriteHeader(code)
 }
 
+func (g *gzipResponseWriter) WriteHeaderNow() {
+	g.commitCompression()
+	g.ResponseWriter.WriteHeaderNow()
+}
+
 func (g *gzipResponseWriter) Write(data []byte) (int, error) {
-	if !g.headerSent {
-		g.WriteHeader(http.StatusOK)
+	if !g.headerCommitted {
+		g.commitCompression()
 	}
 	if g.active {
 		g.wroteBody = true
@@ -100,7 +111,10 @@ type writerOnly struct {
 
 // ReadFrom routes io.Copy / http.ServeContent reads through Write so sendfile doesn't bypass gzip.
 func (g *gzipResponseWriter) ReadFrom(r io.Reader) (int64, error) {
-	if g.headerSent && !g.active {
+	if !g.headerCommitted {
+		g.commitCompression()
+	}
+	if !g.active {
 		if rf, ok := g.ResponseWriter.(io.ReaderFrom); ok {
 			return rf.ReadFrom(r)
 		}
