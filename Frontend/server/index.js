@@ -1438,25 +1438,26 @@ app.post('/api/studio/review', async (req, res) => {
   }
 
   try {
+    const targetLang = req.body?.lang === 'asl' ? 'asl' : req.body?.lang === 'fsl' ? 'fsl' : (row.lang === 'asl' ? 'asl' : 'fsl');
     let frames = Array.isArray(req.body?.frames)
       ? compactStudioFrames(req.body.frames)
       : JSON.parse(zlib.gunzipSync(row.frames_gz).toString('utf8'));
     const nextGz = zlib.gzipSync(Buffer.from(JSON.stringify(frames), 'utf8'));
 
-    await pushFramesToVm2({ word: row.word, lang: row.lang, frames });
+    await pushFramesToVm2({ word: row.word, lang: targetLang, frames });
 
     db.prepare(
       `UPDATE animation_edits
-       SET status = 'APPROVED', reviewer_id = ?, review_notes = ?, frame_count = ?, frames_gz = ?, reviewed_at = CURRENT_TIMESTAMP
+       SET status = 'APPROVED', lang = ?, reviewer_id = ?, review_notes = ?, frame_count = ?, frames_gz = ?, reviewed_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-    ).run(admin.id, reviewNotes, frames.length, nextGz, editId);
+    ).run(targetLang, admin.id, reviewNotes, frames.length, nextGz, editId);
     publishedSignsCache = null;
 
     return res.json({
       success: true,
       id: editId,
       word: row.word,
-      lang: row.lang,
+      lang: targetLang,
       frameCount: frames.length,
       status: 'APPROVED',
     });

@@ -390,6 +390,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   // Do NOT default-load "you" on bare Studio launch; stay clean unless explicitly prefilled
   const [word, setWord] = useState<string>(initialWord || '');
   const [lang, setLang] = useState<'fsl' | 'asl'>(initialLang || 'fsl');
+  const [saveLang, setSaveLang] = useState<'fsl' | 'asl'>(initialLang || 'fsl');
   const [sourceType, setSourceType] = useState<'manual' | 'video_import' | 'webcam' | 'blank'>('blank');
   const [notes, setNotes] = useState<string>('');
   const [refVideoUrl, setRefVideoUrl] = useState<string | null>(
@@ -491,6 +492,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [activeReviewEdit, setActiveReviewEdit] = useState<any | null>(null);
   const [reviewNotes, setReviewNotes] = useState<string>('');
+  const [reviewLang, setReviewLang] = useState<'fsl' | 'asl'>('fsl');
   const [pendingReviewCount, setPendingReviewCount] = useState<number>(0);
   const [queueModalOpen, setQueueModalOpen] = useState<boolean>(false);
   const [queueRows, setQueueRows] = useState<any[]>([]);
@@ -654,6 +656,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           const loadedLang: 'fsl' | 'asl' = data.lang === 'asl' ? 'asl' : 'fsl';
           setWord(data.word || clean);
           setLang(loadedLang);
+          setSaveLang(loadedLang);
           dispatch({
             type: 'LOAD_CLIP',
             frames: data.frames,
@@ -673,6 +676,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
           toast.info(`No ${modeOverride === 'pure' ? targetLang.toUpperCase() + ' ' : ''}skeleton yet for "${clean}". Ready on neutral rig so you can author or record it.`);
           const fresh = createNeutralSequence(28);
           setWord(clean);
+          setLang(targetLang);
+          setSaveLang(targetLang);
           dispatch({
             type: 'LOAD_CLIP',
             frames: fresh,
@@ -711,8 +716,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
           const e = data.edit;
           setActiveReviewEdit(e);
           setReviewNotes(e.reviewNotes || '');
+          const eLang: 'fsl' | 'asl' = e.lang === 'asl' ? 'asl' : 'fsl';
           setWord(e.word);
-          setLang(e.lang === 'asl' ? 'asl' : 'fsl');
+          setLang(eLang);
+          setSaveLang(eLang);
+          setReviewLang(eLang);
           setNotes(e.notes || '');
           setSourceType(e.sourceType || 'manual');
           dispatch({
@@ -1172,7 +1180,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         body: JSON.stringify({
           userId: uid,
           word: cleanWord,
-          lang,
+          lang: saveLang,
           sourceType,
           notes,
           speedScale: bakeSpeed,
@@ -1181,7 +1189,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       });
       const data = await res.json();
       if (res.ok && data?.success) {
-        toast.success(`Submitted "${cleanWord}" (${data.frameCount} frames) for admin review.`);
+        toast.success(`Submitted "${cleanWord}" as ${saveLang.toUpperCase()} (${data.frameCount} frames) for admin review.`);
         if (user.isAdmin) loadAdminQueue();
       } else {
         toast.error(data?.message || 'Submission failed.');
@@ -1212,7 +1220,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         body: JSON.stringify({
           adminUserId: uid,
           word: cleanWord,
-          lang,
+          lang: saveLang,
           sourceType,
           notes,
           speedScale: bakeSpeed,
@@ -1221,7 +1229,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       });
       const data = await res.json();
       if (res.ok && data?.success) {
-        toast.success(`Pushed live override for "${cleanWord}" (${lang.toUpperCase()})!`);
+        toast.success(`Pushed live override for "${cleanWord}" (${saveLang.toUpperCase()})!`);
         loadAdminQueue();
       } else {
         toast.error(data?.message || 'Live push failed.');
@@ -1248,6 +1256,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           adminUserId: uid,
           id: activeReviewEdit.id,
           action,
+          lang: reviewLang,
           reviewNotes,
           frames: action === 'APPROVE' ? frames : undefined,
         }),
@@ -1256,7 +1265,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       if (res.ok && data?.success) {
         toast.success(
           action === 'APPROVE'
-            ? `Approved & pushed live fix for "${activeReviewEdit.word}"!`
+            ? `Approved & pushed live fix for "${activeReviewEdit.word}" (${reviewLang.toUpperCase()})!`
             : `Rejected submission #${activeReviewEdit.id}.`,
         );
         setActiveReviewEdit(null);
@@ -1276,7 +1285,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${word.trim().toLowerCase() || 'custom_sign'}_${lang}.json`;
+    a.download = `${word.trim().toLowerCase() || 'custom_sign'}_${saveLang}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1300,11 +1309,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
       strokeRef.current = null;
       const baseMatch = file.name.replace(/\.json$/i, '').match(/^(.+?)_(fsl|asl)$/i);
       if (baseMatch) {
+        const nextL = baseMatch[2].toLowerCase() === 'asl' ? 'asl' : 'fsl';
         setWord(baseMatch[1].replace(/_/g, ' '));
-        setLang(baseMatch[2].toLowerCase() === 'asl' ? 'asl' : 'fsl');
+        setLang(nextL);
+        setSaveLang(nextL);
       } else if (typeof parsed?.word === 'string' && parsed.word.trim()) {
         setWord(parsed.word.trim());
-        if (parsed.lang === 'asl' || parsed.lang === 'fsl') setLang(parsed.lang);
+        if (parsed.lang === 'asl' || parsed.lang === 'fsl') {
+          setLang(parsed.lang);
+          setSaveLang(parsed.lang);
+        }
       }
       dispatch({
         type: 'APPLY_MUTATION',
@@ -1573,7 +1587,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 title="Filipino Sign Language dataset"
                 onClick={() => {
                   setLang('fsl');
-                  if (word.trim()) loadWordSkeleton(word, 'fsl', refreshFromVideo, lookupMode);
+                  setSaveLang('fsl');
+                  if (word.trim() && past.length === 0 && sourceType !== 'blank') {
+                    loadWordSkeleton(word, 'fsl', refreshFromVideo, lookupMode);
+                  } else if (word.trim()) {
+                    toast.info('Dataset set to FSL (your edits stay intact — click Load FSL Sign to replace).');
+                  }
                 }}
               >
                 FSL
@@ -1584,7 +1603,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 title="American Sign Language dataset"
                 onClick={() => {
                   setLang('asl');
-                  if (word.trim()) loadWordSkeleton(word, 'asl', refreshFromVideo, lookupMode);
+                  setSaveLang('asl');
+                  if (word.trim() && past.length === 0 && sourceType !== 'blank') {
+                    loadWordSkeleton(word, 'asl', refreshFromVideo, lookupMode);
+                  } else if (word.trim()) {
+                    toast.info('Dataset set to ASL (your edits stay intact — click Load ASL Sign to replace).');
+                  }
                 }}
               >
                 ASL
@@ -1662,11 +1686,30 @@ const StudioPage: React.FC<StudioPageProps> = ({
           </div>
 
           <div className="studio-publish-group">
+            <div className="studio-save-lang" title="Choose whether to save, submit, push live, or export this sign as FSL or ASL">
+              <span className="studio-save-lang__label">Save as</span>
+              <div className="bsg-seg" role="group" aria-label="Save target language">
+                <button
+                  type="button"
+                  aria-pressed={saveLang === 'fsl'}
+                  onClick={() => setSaveLang('fsl')}
+                >
+                  FSL
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={saveLang === 'asl'}
+                  onClick={() => setSaveLang('asl')}
+                >
+                  ASL
+                </button>
+              </div>
+            </div>
             {onTestInTranslator && word.trim() && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onTestInTranslator(word.trim(), lang)}
+                onClick={() => onTestInTranslator(word.trim(), saveLang)}
               >
                 <Sparkles size={13} aria-hidden="true" /> Test Live
               </button>
@@ -1677,7 +1720,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
               onClick={handleSubmitForReview}
               disabled={submitting}
             >
-              <Send size={13} aria-hidden="true" /> Submit Edit
+              <Send size={13} aria-hidden="true" /> Submit {saveLang.toUpperCase()}
             </button>
             {user?.isAdmin && (
               <button
@@ -1686,7 +1729,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 onClick={handleDirectAdminPush}
                 disabled={submitting}
               >
-                <Check size={14} aria-hidden="true" /> Push Live Fix
+                <Check size={14} aria-hidden="true" /> Push Live ({saveLang.toUpperCase()})
               </button>
             )}
           </div>
@@ -1718,6 +1761,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
             </span>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <div className="bsg-seg" role="group" aria-label="Review target language">
+              <button type="button" aria-pressed={reviewLang === 'fsl'} onClick={() => setReviewLang('fsl')}>
+                FSL
+              </button>
+              <button type="button" aria-pressed={reviewLang === 'asl'} onClick={() => setReviewLang('asl')}>
+                ASL
+              </button>
+            </div>
             <input
               type="text"
               className="input"
