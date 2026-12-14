@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
   Activity,
   Anchor,
@@ -45,9 +45,13 @@ import {
   applyFaceControls,
   applyHandControls,
   applyHandPreset,
+  applyWeightedDeltaToSequence,
   bakeSpeedRetiming,
+  blendRestEnds,
   cloneFrame,
   cloneFrames,
+  computeScopeWeights,
+  copyHandShapeToRange,
   createNeutralPoseFrame,
   createNeutralSequence,
   extractFaceControls,
@@ -55,9 +59,15 @@ import {
   interpolateRange,
   mirrorPoseFrame,
   moveJointMP,
+  reverseSequence,
+  rollHandLocal,
   rotateJointEuler,
   smoothTimelineFrames,
   stretchJointScale,
+  tweenAllMarkedKeyframes,
+  type FaceControlsState,
+  type FrameEditScope,
+  type HandControlsState,
   type HandPresetId,
   type HandSide,
   type StudioJointId,
@@ -106,6 +116,176 @@ const PRESET_LIST: { id: HandPresetId; label: string }[] = [
 
 const QUICK_WORDS = ['you', 'good morning', 'thank you', 'sorry', 'help', 'water'];
 
+interface HistoryEntry {
+  frames: PoseFrame[];
+  frameIdx: number;
+  keyframes: number[];
+  label: string;
+}
+
+interface TimelineState {
+  frames: PoseFrame[];
+  frameIdx: number;
+  keyframes: number[];
+  past: HistoryEntry[];
+  future: HistoryEntry[];
+}
+
+type TimelineAction =
+  | { type: 'LOAD_CLIP'; frames: PoseFrame[]; frameIdx?: number; keyframes?: number[] }
+  | { type: 'PREVIEW_SEQUENCE'; frames: PoseFrame[] }
+  | {
+      type: 'COMMIT_STROKE';
+      baselineFrames: PoseFrame[];
+      baselineIdx: number;
+      baselineKeyframes: number[];
+      label: string;
+      markKeyframeAt?: number;
+    }
+  | {
+      type: 'APPLY_MUTATION';
+      nextFrames: PoseFrame[];
+      nextIdx?: number;
+      nextKeyframes?: number[];
+      markKeyframe?: number;
+      label: string;
+    }
+  | { type: 'SET_FRAME_IDX'; idx: number }
+  | { type: 'STEP_FRAME_PLAY'; loop: boolean; onStopPlay: () => void }
+  | { type: 'TOGGLE_KEYFRAME'; idx: number }
+  | { type: 'UNDO' }
+  | { type: 'REDO' };
+
+function clampIdx(i: number, len: number): number {
+  return Math.min(Math.max(0, i), Math.max(0, len - 1));
+}
+
+function timelineReducer(state: TimelineState, action: TimelineAction): TimelineState {
+  switch (action.type) {
+    case 'LOAD_CLIP': {
+      const f = action.frames.length > 0 ? action.frames : createNeutralSequence(28);
+      const kf = action.keyframes || [0, f.length - 1];
+      return {
+        frames: f,
+        frameIdx: clampIdx(action.frameIdx ?? 0, f.length),
+        keyframes: kf,
+        past: [],
+        future: [],
+      };
+    }
+    case 'PREVIEW_SEQUENCE': {
+      return {
+        ...state,
+        frames: action.frames,
+        frameIdx: clampIdx(state.frameIdx, action.frames.length),
+      };
+    }
+    case 'COMMIT_STROKE': {
+      const nextKf =
+        action.markKeyframeAt !== undefined && !state.keyframes.includes(action.markKeyframeAt)
+          ? [...state.keyframes, action.markKeyframeAt]
+          : state.keyframes;
+      return {
+        ...state,
+        keyframes: nextKf,
+        past: [
+          ...state.past.slice(-49),
+          {
+            frames: action.baselineFrames,
+            frameIdx: action.baselineIdx,
+            keyframes: action.baselineKeyframes,
+            label: action.label,
+          },
+        ],
+        future: [],
+      };
+    }
+    case 'APPLY_MUTATION': {
+      const nextFrames = action.nextFrames.length > 0 ? action.nextFrames : state.frames;
+      const nextIdx = clampIdx(action.nextIdx ?? state.frameIdx, nextFrames.length);
+      let nextKf = action.nextKeyframes ?? state.keyframes;
+      if (action.markKeyframe !== undefined && !nextKf.includes(action.markKeyframe)) {
+        nextKf = [...nextKf, action.markKeyframe];
+      }
+      nextKf = nextKf.filter((k) => k >= 0 && k < nextFrames.length);
+      return {
+        frames: nextFrames,
+        frameIdx: nextIdx,
+        keyframes: nextKf,
+        past: [
+          ...state.past.slice(-49),
+          {
+            frames: cloneFrames(state.frames),
+            frameIdx: state.frameIdx,
+            keyframes: [...state.keyframes],
+            label: action.label,
+          },
+        ],
+        future: [],
+      };
+    }
+    case 'SET_FRAME_IDX': {
+      return {
+        ...state,
+        frameIdx: clampIdx(action.idx, state.frames.length),
+      };
+    }
+    case 'STEP_FRAME_PLAY': {
+      const next = state.frameIdx + 1;
+      if (next >= state.frames.length) {
+        if (action.loop) return { ...state, frameIdx: 0 };
+        action.onStopPlay();
+        return { ...state, frameIdx: Math.max(0, state.frames.length - 1) };
+      }
+      return { ...state, frameIdx: next };
+    }
+    case 'TOGGLE_KEYFRAME': {
+      const exists = state.keyframes.includes(action.idx);
+      const nextKf = exists
+        ? state.keyframes.filter((k) => k !== action.idx)
+        : [...state.keyframes, action.idx].sort((a, b) => a - b);
+      return {
+        ...state,
+        keyframes: nextKf,
+      };
+    }
+    case 'UNDO': {
+      if (state.past.length === 0) return state;
+      const prevEntry = state.past[state.past.length - 1];
+      const currentSnapshot: HistoryEntry = {
+        frames: cloneFrames(state.frames),
+        frameIdx: state.frameIdx,
+        keyframes: [...state.keyframes],
+        label: prevEntry.label,
+      };
+      return {
+        frames: cloneFrames(prevEntry.frames),
+        frameIdx: clampIdx(prevEntry.frameIdx, prevEntry.frames.length),
+        keyframes: [...prevEntry.keyframes],
+        past: state.past.slice(0, -1),
+        future: [currentSnapshot, ...state.future.slice(0, 49)],
+      };
+    }
+    case 'REDO': {
+      if (state.future.length === 0) return state;
+      const nextEntry = state.future[0];
+      const currentSnapshot: HistoryEntry = {
+        frames: cloneFrames(state.frames),
+        frameIdx: state.frameIdx,
+        keyframes: [...state.keyframes],
+        label: nextEntry.label,
+      };
+      return {
+        frames: cloneFrames(nextEntry.frames),
+        frameIdx: clampIdx(nextEntry.frameIdx, nextEntry.frames.length),
+        keyframes: [...nextEntry.keyframes],
+        past: [...state.past.slice(-49), currentSnapshot],
+        future: state.future.slice(1),
+      };
+    }
+  }
+}
+
 const StudioPage: React.FC<StudioPageProps> = ({
   user,
   initialWord = null,
@@ -117,25 +297,53 @@ const StudioPage: React.FC<StudioPageProps> = ({
 }) => {
   const toast = useToast();
 
-  // Document / clip metadata
-  const [word, setWord] = useState<string>(initialWord || 'you');
+  // Do NOT default-load "you" on bare Studio launch; stay clean unless explicitly prefilled
+  const [word, setWord] = useState<string>(initialWord || '');
   const [lang, setLang] = useState<'fsl' | 'asl'>(initialLang || 'fsl');
-  const [sourceType, setSourceType] = useState<'manual' | 'video_import' | 'webcam' | 'blank'>('manual');
+  const [sourceType, setSourceType] = useState<'manual' | 'video_import' | 'webcam' | 'blank'>('blank');
   const [notes, setNotes] = useState<string>('');
-  const [refVideoUrl, setRefVideoUrl] = useState<string | null>('/videos/you.mp4');
+  const [refVideoUrl, setRefVideoUrl] = useState<string | null>(
+    initialWord ? `/videos/${encodeURIComponent(initialWord)}.mp4` : null,
+  );
   const [showRefPip, setShowRefPip] = useState<boolean>(false);
 
-  // Timeline state + Undo/Redo stacks
-  const [frames, setFrames] = useState<PoseFrame[]>(() => createNeutralSequence(28));
-  const [frameIdx, setFrameIdx] = useState<number>(0);
-  const [keyframes, setKeyframes] = useState<Set<number>>(() => new Set([0, 27]));
+  const [tlState, dispatch] = useReducer(timelineReducer, undefined, () => {
+    const seed = createNeutralSequence(28);
+    return {
+      frames: seed,
+      frameIdx: 0,
+      keyframes: [0, seed.length - 1],
+      past: [],
+      future: [],
+    };
+  });
+
+  const { frames, frameIdx, keyframes, past, future } = tlState;
+  const safeIdx = clampIdx(frameIdx, frames.length);
+  const currentFrame = frames[safeIdx] || createNeutralPoseFrame();
+  const keyframeSet = useMemo(() => new Set(keyframes), [keyframes]);
+
   const [tweenAnchorA, setTweenAnchorA] = useState<number>(0);
-  const [tweenAnchorB, setTweenAnchorB] = useState<number>(15);
+  const [tweenAnchorB, setTweenAnchorB] = useState<number>(27);
   const [copiedPose, setCopiedPose] = useState<PoseFrame | null>(null);
 
-  const [undoStack, setUndoStack] = useState<PoseFrame[][]>([]);
-  const [redoStack, setRedoStack] = useState<PoseFrame[][]>([]);
-  const strokeBaselineRef = useRef<PoseFrame[] | null>(null);
+  // Edit scope: applies edits to 1 frame, feathered neighbor curve (Proportional O), Range A-B, or All Frames!
+  const [editScope, setEditScope] = useState<FrameEditScope>('feather');
+  const [featherRadius, setFeatherRadius] = useState<number>(6);
+
+  // Selected fingers for multi-finger batch editing in Hands tab
+  const [selectedFingers, setSelectedFingers] = useState<Set<number>>(() => new Set([1, 2, 3, 4]));
+  const [handDraft, setHandDraft] = useState<HandControlsState | null>(null);
+  const [faceDraft, setFaceDraft] = useState<FaceControlsState | null>(null);
+
+  // Stroke baseline capture so interactive 3D gizmos & range sliders undo cleanly in 1 step
+  const strokeRef = useRef<{
+    baselineFrames: PoseFrame[];
+    baselineIdx: number;
+    baselineKeyframes: number[];
+    baseFrame: PoseFrame;
+    label: string;
+  } | null>(null);
 
   // Transport & playback controls
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
@@ -147,6 +355,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   // Viewport & gizmo tools
   const [viewMode, setViewMode] = useState<'3d' | 'split' | '2d'>('3d');
   const [gizmoTool, setGizmoTool] = useState<GizmoTool>('translate');
+  const [gizmoSpace, setGizmoSpace] = useState<'world' | 'local'>('world');
   const [selectedJoint, setSelectedJoint] = useState<StudioJointId | null>('R_WRIST');
   const [showRig, setShowRig] = useState<boolean>(true);
   const [autoElbowIk, setAutoElbowIk] = useState<boolean>(true);
@@ -156,7 +365,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [inspectorTab, setInspectorTab] = useState<'hand' | 'transform' | 'face' | 'clip'>('hand');
   const [activeHandSide, setActiveHandSide] = useState<HandSide>('right');
 
-  // Loading & submission status
+  // Submission / review modals
   const [loadingWord, setLoadingWord] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [activeReviewEdit, setActiveReviewEdit] = useState<any | null>(null);
@@ -191,78 +400,88 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const webcamProcessingRef = useRef<boolean>(false);
   const webcamLatestResultsRef = useRef<any>(null);
 
-  const safeIdx = Math.min(Math.max(0, frameIdx), Math.max(0, frames.length - 1));
-  const currentFrame = frames[safeIdx] || createNeutralPoseFrame();
+  // Clear local slider drafts whenever frame index or target hand changes
+  useEffect(() => {
+    setHandDraft(null);
+    setFaceDraft(null);
+  }, [safeIdx, activeHandSide]);
 
-  const pushUndoSnapshot = useCallback((snapshotFrames: PoseFrame[]) => {
-    setUndoStack((prev) => [...prev.slice(-29), cloneFrames(snapshotFrames)]);
-    setRedoStack([]);
-  }, []);
-
-  const commitFramesMutation = useCallback(
-    (nextFrames: PoseFrame[], nextIdx?: number) => {
-      pushUndoSnapshot(frames);
-      setFrames(nextFrames);
-      if (nextIdx !== undefined) {
-        setFrameIdx(Math.min(Math.max(0, nextIdx), Math.max(0, nextFrames.length - 1)));
-      }
+  const beginStroke = useCallback(
+    (label: string) => {
+      if (strokeRef.current) return;
+      strokeRef.current = {
+        baselineFrames: cloneFrames(frames),
+        baselineIdx: safeIdx,
+        baselineKeyframes: [...keyframes],
+        baseFrame: cloneFrame(currentFrame),
+        label,
+      };
     },
-    [frames, pushUndoSnapshot],
+    [frames, safeIdx, keyframes, currentFrame],
   );
 
-  const handleLiveCurrentFrameEdit = useCallback((updatedFrame: PoseFrame) => {
-    setFrames((prev) => {
-      if (safeIdx < 0 || safeIdx >= prev.length) return prev;
-      const copy = prev.slice();
-      copy[safeIdx] = updatedFrame;
-      return copy;
+  const endStroke = useCallback(() => {
+    const s = strokeRef.current;
+    if (!s) return;
+    strokeRef.current = null;
+    dispatch({
+      type: 'COMMIT_STROKE',
+      baselineFrames: s.baselineFrames,
+      baselineIdx: s.baselineIdx,
+      baselineKeyframes: s.baselineKeyframes,
+      label: s.label,
+      markKeyframeAt: s.baselineIdx,
     });
-    setKeyframes((prev) => {
-      if (prev.has(safeIdx)) return prev;
-      const n = new Set(prev);
-      n.add(safeIdx);
-      return n;
-    });
-  }, [safeIdx]);
+  }, []);
 
-  const handleBeginStroke = useCallback(() => {
-    strokeBaselineRef.current = cloneFrames(frames);
-  }, [frames]);
+  /** Propagates a live edit of `currentFrame` cleanly across the active `editScope`. */
+  const handleLiveFrameEdit = useCallback(
+    (updatedCurrentFrame: PoseFrame) => {
+      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+      const s = strokeRef.current;
+      if (s) {
+        const propagated = applyWeightedDeltaToSequence(s.baselineFrames, s.baseFrame, updatedCurrentFrame, weights);
+        dispatch({ type: 'PREVIEW_SEQUENCE', frames: propagated });
+      } else {
+        const nextFrames = applyWeightedDeltaToSequence(frames, currentFrame, updatedCurrentFrame, weights);
+        dispatch({
+          type: 'APPLY_MUTATION',
+          nextFrames,
+          markKeyframe: safeIdx,
+          label: `Edit ${selectedJoint || 'pose'}`,
+        });
+      }
+    },
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, currentFrame, selectedJoint],
+  );
 
-  const handleEndStroke = useCallback(() => {
-    if (strokeBaselineRef.current) {
-      pushUndoSnapshot(strokeBaselineRef.current);
-      strokeBaselineRef.current = null;
-    }
-  }, [pushUndoSnapshot]);
-
-  const undo = useCallback(() => {
-    setUndoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const previous = prev[prev.length - 1];
-      setRedoStack((r) => [...r.slice(-29), cloneFrames(frames)]);
-      setFrames(previous);
-      setFrameIdx((idx) => Math.min(idx, Math.max(0, previous.length - 1)));
-      return prev.slice(0, -1);
-    });
-  }, [frames]);
-
-  const redo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const restored = prev[prev.length - 1];
-      setUndoStack((u) => [...u.slice(-29), cloneFrames(frames)]);
-      setFrames(restored);
-      setFrameIdx((idx) => Math.min(idx, Math.max(0, restored.length - 1)));
-      return prev.slice(0, -1);
-    });
-  }, [frames]);
+  /** Atomic multi-frame or single-frame transformation with clean 1-step Undo entry. */
+  const applyScopedUpdater = useCallback(
+    (label: string, updater: (frame: PoseFrame, weight: number, idx: number) => PoseFrame) => {
+      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+      const nextFrames = frames.map((orig, i) => {
+        const w = weights[i] ?? 0;
+        if (w <= 1e-4) return orig;
+        return updater(orig, w, i);
+      });
+      dispatch({
+        type: 'APPLY_MUTATION',
+        nextFrames,
+        markKeyframe: safeIdx,
+        label,
+      });
+    },
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius],
+  );
 
   // Load skeleton for a word from VM2
   const loadWordSkeleton = useCallback(
     async (targetWord: string, targetLang: 'fsl' | 'asl' = lang) => {
       const clean = targetWord.trim().toLowerCase();
-      if (!clean) return;
+      if (!clean) {
+        toast.info('Type a word or pick a preset chip first.');
+        return;
+      }
       setLoadingWord(true);
       setIsPlaying(false);
       setActiveReviewEdit(null);
@@ -270,35 +489,41 @@ const StudioPage: React.FC<StudioPageProps> = ({
         const res = await fetch(`${VM_API}/skeleton/${targetLang}/${encodeURIComponent(clean)}?mode=mixed`);
         const data = await res.json().catch(() => null);
         if (res.ok && Array.isArray(data?.frames) && data.frames.length > 0) {
-          pushUndoSnapshot(frames);
           setWord(data.word || clean);
           setLang(data.lang === 'asl' ? 'asl' : targetLang);
-          setFrames(data.frames);
-          setFrameIdx(0);
-          setKeyframes(new Set([0, data.frames.length - 1]));
+          dispatch({
+            type: 'LOAD_CLIP',
+            frames: data.frames,
+            frameIdx: 0,
+            keyframes: [0, data.frames.length - 1],
+          });
           setTweenAnchorA(0);
-          setTweenAnchorB(Math.min(15, data.frames.length - 1));
+          setTweenAnchorB(data.frames.length - 1);
           setSourceType('manual');
           setRefVideoUrl(data.url || data.remote_url || `/videos/${encodeURIComponent(clean)}.mp4`);
           toast.success(`Loaded "${data.word || clean}" (${data.frames.length} frames)`);
         } else {
-          toast.info(`No existing skeleton found for "${clean}". Loaded a neutral rig so you can author it fresh.`);
-          pushUndoSnapshot(frames);
+          toast.info(`No skeleton yet for "${clean}". Ready on neutral rig so you can author or record it.`);
           const fresh = createNeutralSequence(28);
           setWord(clean);
-          setFrames(fresh);
-          setFrameIdx(0);
-          setKeyframes(new Set([0, fresh.length - 1]));
+          dispatch({
+            type: 'LOAD_CLIP',
+            frames: fresh,
+            frameIdx: 0,
+            keyframes: [0, fresh.length - 1],
+          });
+          setTweenAnchorA(0);
+          setTweenAnchorB(fresh.length - 1);
           setSourceType('blank');
           setRefVideoUrl(`/videos/${encodeURIComponent(clean)}.mp4`);
         }
       } catch {
-        toast.error('Could not reach sign API. Starting from neutral rig.');
+        toast.error('Could not reach sign API. Initialized clean neutral rig.');
       } finally {
         setLoadingWord(false);
       }
     },
-    [frames, lang, pushUndoSnapshot, toast],
+    [lang, toast],
   );
 
   // Load volunteer submission for Admin Review
@@ -315,16 +540,20 @@ const StudioPage: React.FC<StudioPageProps> = ({
         const data = await res.json();
         if (res.ok && data?.success && data.edit?.frames?.length > 0) {
           const e = data.edit;
-          pushUndoSnapshot(frames);
           setActiveReviewEdit(e);
           setReviewNotes(e.reviewNotes || '');
           setWord(e.word);
           setLang(e.lang === 'asl' ? 'asl' : 'fsl');
           setNotes(e.notes || '');
           setSourceType(e.sourceType || 'manual');
-          setFrames(e.frames);
-          setFrameIdx(0);
-          setKeyframes(new Set([0, e.frames.length - 1]));
+          dispatch({
+            type: 'LOAD_CLIP',
+            frames: e.frames,
+            frameIdx: 0,
+            keyframes: [0, e.frames.length - 1],
+          });
+          setTweenAnchorA(0);
+          setTweenAnchorB(e.frames.length - 1);
           setRefVideoUrl(`/videos/${encodeURIComponent(e.word)}.mp4`);
           setQueueModalOpen(false);
           toast.info(`Inspecting edit #${e.id} by ${e.username} for "${e.word}"`);
@@ -337,7 +566,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         setLoadingWord(false);
       }
     },
-    [frames, pushUndoSnapshot, toast, user],
+    [toast, user],
   );
 
   const loadAdminQueue = useCallback(async () => {
@@ -357,10 +586,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
     }
   }, [user]);
 
-  // Consume initial word or reviewEditId on mount/navigation
   const loadedInitialRef = useRef<string | null>(null);
   useEffect(() => {
-    const sig = reviewEditId ? `edit:${reviewEditId}` : initialWord ? `word:${initialWord}:${initialLang}` : 'default';
+    const sig = reviewEditId ? `edit:${reviewEditId}` : initialWord ? `word:${initialWord}:${initialLang}` : 'blank';
     if (loadedInitialRef.current === sig) return;
     loadedInitialRef.current = sig;
 
@@ -368,31 +596,23 @@ const StudioPage: React.FC<StudioPageProps> = ({
       loadEditSubmission(reviewEditId);
     } else if (initialWord) {
       loadWordSkeleton(initialWord, initialLang);
-    } else {
-      loadWordSkeleton('you', 'fsl');
     }
     onConsumedInitial?.();
   }, [reviewEditId, initialWord, initialLang, user, loadEditSubmission, loadWordSkeleton, onConsumedInitial]);
 
   useEffect(() => {
-    if (user?.isAdmin) {
-      loadAdminQueue();
-    }
+    if (user?.isAdmin) loadAdminQueue();
   }, [user, loadAdminQueue]);
 
-  // Animation playback loop driven cleanly by playbackSpeed
+  // Animation playback loop
   useEffect(() => {
     if (!isPlaying || frames.length <= 1) return;
     const intervalMs = Math.max(12, 1000 / (baseFps * playbackSpeed));
     const timer = window.setInterval(() => {
-      setFrameIdx((idx) => {
-        const next = idx + 1;
-        if (next >= frames.length) {
-          if (loopPlay) return 0;
-          setIsPlaying(false);
-          return frames.length - 1;
-        }
-        return next;
+      dispatch({
+        type: 'STEP_FRAME_PLAY',
+        loop: loopPlay,
+        onStopPlay: () => setIsPlaying(false),
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
@@ -407,13 +627,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
+        dispatch({ type: e.shiftKey ? 'REDO' : 'UNDO' });
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        redo();
+        dispatch({ type: 'REDO' });
         return;
       }
 
@@ -423,11 +642,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         setIsPlaying(false);
-        setFrameIdx((i) => Math.min(frames.length - 1, i + 1));
+        dispatch({ type: 'SET_FRAME_IDX', idx: safeIdx + 1 });
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setIsPlaying(false);
-        setFrameIdx((i) => Math.max(0, i - 1));
+        dispatch({ type: 'SET_FRAME_IDX', idx: safeIdx - 1 });
       } else if (e.key.toLowerCase() === 'g') {
         setGizmoTool('translate');
       } else if (e.key.toLowerCase() === 'r') {
@@ -436,32 +655,26 @@ const StudioPage: React.FC<StudioPageProps> = ({
         setGizmoTool('scale');
       } else if (e.key.toLowerCase() === 'v') {
         setGizmoTool('select');
+      } else if (e.key.toLowerCase() === 'o') {
+        setEditScope((prev) => (prev === 'feather' ? 'single' : 'feather'));
       } else if (e.key.toLowerCase() === 'k') {
-        setKeyframes((prev) => {
-          const next = new Set(prev);
-          if (next.has(safeIdx)) next.delete(safeIdx);
-          else next.add(safeIdx);
-          return next;
-        });
+        dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [frames.length, safeIdx, undo, redo, importModalOpen, webcamModalOpen, queueModalOpen]);
+  }, [safeIdx, importModalOpen, webcamModalOpen, queueModalOpen]);
 
-  // Hand & Face live derived state for active frame
-  const handCtrls = useMemo(() => extractHandControls(currentFrame, activeHandSide), [currentFrame, activeHandSide]);
-  const faceCtrls = useMemo(() => extractFaceControls(currentFrame), [currentFrame]);
+  // Live extracted controls + interactive pointer drag drafts (eliminates slider snap-back!)
+  const extractedHandCtrls = useMemo(
+    () => extractHandControls(currentFrame, activeHandSide),
+    [currentFrame, activeHandSide],
+  );
+  const handCtrls = handDraft || extractedHandCtrls;
 
-  // Quick mutators for Inspector controls
-  const mutateCurrentFrame = (updater: (f: PoseFrame) => PoseFrame) => {
-    const nextFrames = frames.slice();
-    nextFrames[safeIdx] = updater(currentFrame);
-    commitFramesMutation(nextFrames);
-    setKeyframes((prev) => new Set(prev).add(safeIdx));
-  };
+  const extractedFaceCtrls = useMemo(() => extractFaceControls(currentFrame), [currentFrame]);
+  const faceCtrls = faceDraft || extractedFaceCtrls;
 
-  // Sync hand panel automatically when selecting L/R wrist or elbow
   useEffect(() => {
     if (selectedJoint === 'L_WRIST' || selectedJoint === 'L_ELBOW' || selectedJoint === 'L_SHOULDER') {
       setActiveHandSide('left');
@@ -472,12 +685,90 @@ const StudioPage: React.FC<StudioPageProps> = ({
     }
   }, [selectedJoint]);
 
-  // Timeline operations
+  // Smooth live preview updater for Hand sliders
+  const previewHandCtrlsLive = (nextCtrls: HandControlsState, strokeLabel: string) => {
+    setHandDraft(nextCtrls);
+    const baseState = strokeRef.current;
+    const refFrames = baseState ? baseState.baselineFrames : frames;
+    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+
+    const updatedFrames = refFrames.map((orig, i) => {
+      const w = weights[i] ?? 0;
+      if (w <= 1e-4) return orig;
+      if (w >= 0.98 || editScope === 'range' || editScope === 'all') {
+        return applyHandControls(orig, activeHandSide, nextCtrls);
+      }
+      // Smooth proportional blending of finger curls/splays around current frame
+      const origC = extractHandControls(orig, activeHandSide);
+      const blended: HandControlsState = {
+        detected: true,
+        scale: origC.scale + (nextCtrls.scale - origC.scale) * w,
+        fingers: origC.fingers.map((fp, idx) => ({
+          curl: fp.curl + (nextCtrls.fingers[idx].curl - fp.curl) * w,
+          splay: fp.splay + (nextCtrls.fingers[idx].splay - fp.splay) * w,
+        })) as HandControlsState['fingers'],
+      };
+      return applyHandControls(orig, activeHandSide, blended);
+    });
+
+    if (!strokeRef.current) beginStroke(strokeLabel);
+    dispatch({ type: 'PREVIEW_SEQUENCE', frames: updatedFrames });
+  };
+
+  const previewFaceCtrlsLive = (nextFace: FaceControlsState, strokeLabel: string) => {
+    setFaceDraft(nextFace);
+    const baseState = strokeRef.current;
+    const refFrames = baseState ? baseState.baselineFrames : frames;
+    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+
+    const updatedFrames = refFrames.map((orig, i) => {
+      const w = weights[i] ?? 0;
+      if (w <= 1e-4) return orig;
+      if (w >= 0.98 || editScope === 'range' || editScope === 'all') {
+        return applyFaceControls(orig, nextFace);
+      }
+      const origF = extractFaceControls(orig);
+      return applyFaceControls(orig, {
+        hasFace: true,
+        headYaw: origF.headYaw + (nextFace.headYaw - origF.headYaw) * w,
+        headPitch: origF.headPitch + (nextFace.headPitch - origF.headPitch) * w,
+        headRoll: origF.headRoll + (nextFace.headRoll - origF.headRoll) * w,
+        smile: origF.smile + (nextFace.smile - origF.smile) * w,
+        jawOpen: origF.jawOpen + (nextFace.jawOpen - origF.jawOpen) * w,
+        browUp: origF.browUp + (nextFace.browUp - origF.browUp) * w,
+      });
+    });
+
+    if (!strokeRef.current) beginStroke(strokeLabel);
+    dispatch({ type: 'PREVIEW_SEQUENCE', frames: updatedFrames });
+  };
+
+  // Computed group average for selected fingers
+  const groupCurlAvg = useMemo(() => {
+    const arr = Array.from(selectedFingers);
+    if (arr.length === 0) return 0;
+    const sum = arr.reduce((acc, idx) => acc + (handCtrls.fingers[idx]?.curl ?? 0), 0);
+    return sum / arr.length;
+  }, [selectedFingers, handCtrls.fingers]);
+
+  const groupSplayAvg = useMemo(() => {
+    const arr = Array.from(selectedFingers);
+    if (arr.length === 0) return 0;
+    const sum = arr.reduce((acc, idx) => acc + (handCtrls.fingers[idx]?.splay ?? 0), 0);
+    return sum / arr.length;
+  }, [selectedFingers, handCtrls.fingers]);
+
+  // Timeline ops
   const insertFrameAfter = () => {
     const next = frames.slice();
-    const copy = cloneFrame(currentFrame);
-    next.splice(safeIdx + 1, 0, copy);
-    commitFramesMutation(next, safeIdx + 1);
+    next.splice(safeIdx + 1, 0, cloneFrame(currentFrame));
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: next,
+      nextIdx: safeIdx + 1,
+      markKeyframe: safeIdx + 1,
+      label: 'Duplicate frame',
+    });
   };
 
   const deleteCurrentFrame = () => {
@@ -487,7 +778,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
     }
     const next = frames.slice();
     next.splice(safeIdx, 1);
-    commitFramesMutation(next, Math.min(safeIdx, next.length - 1));
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: next,
+      nextIdx: Math.min(safeIdx, next.length - 1),
+      label: 'Delete frame',
+    });
   };
 
   const handleTweenRange = (easing: 'linear' | 'easeInOut') => {
@@ -497,22 +793,44 @@ const StudioPage: React.FC<StudioPageProps> = ({
       toast.info('Pick Anchor A and Anchor B at least 2 frames apart to tween.');
       return;
     }
-    commitFramesMutation(interpolateRange(frames, a, b, easing));
-    toast.success(`Interpolated frames ${a} -> ${b} (${easing})`);
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: interpolateRange(frames, a, b, easing),
+      label: `Tween ${a + 1}→${b + 1}`,
+    });
+    toast.success(`Interpolated frames ${a + 1} → ${b + 1}`);
+  };
+
+  const handleTweenAllKeyframes = () => {
+    if (keyframes.length < 2) {
+      toast.info('Mark at least 2 keyframes (K) first.');
+      return;
+    }
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: tweenAllMarkedKeyframes(frames, keyframes, 'easeInOut'),
+      label: 'Tween all keyframes',
+    });
+    toast.success('Blended transitions between all marked keyframes.');
   };
 
   const handleTrimToAnchors = () => {
-    const a = clampVal(Math.min(tweenAnchorA, tweenAnchorB), 0, frames.length - 1);
-    const b = clampVal(Math.max(tweenAnchorA, tweenAnchorB), 0, frames.length - 1);
+    const a = clampIdx(Math.min(tweenAnchorA, tweenAnchorB), frames.length);
+    const b = clampIdx(Math.max(tweenAnchorA, tweenAnchorB), frames.length);
     if (b - a < 2) {
       toast.info('Select a valid range (A < B) before trimming.');
       return;
     }
     const sliced = cloneFrames(frames.slice(a, b + 1));
-    commitFramesMutation(sliced, 0);
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: sliced,
+      nextIdx: 0,
+      nextKeyframes: [0, sliced.length - 1],
+      label: 'Trim timeline',
+    });
     setTweenAnchorA(0);
     setTweenAnchorB(sliced.length - 1);
-    setKeyframes(new Set([0, sliced.length - 1]));
     toast.success(`Trimmed clip to ${sliced.length} frames.`);
   };
 
@@ -524,7 +842,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     }
     const cleanWord = word.trim().toLowerCase();
     if (!cleanWord) {
-      toast.error('Enter a target word first.');
+      toast.error('Enter a target word name in the top box before submitting.');
       return;
     }
     setSubmitting(true);
@@ -564,7 +882,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     if (!user?.isAdmin) return;
     const cleanWord = word.trim().toLowerCase();
     if (!cleanWord) {
-      toast.error('Enter a target word first.');
+      toast.error('Enter a target word name before pushing.');
       return;
     }
     setSubmitting(true);
@@ -643,7 +961,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${word.trim().toLowerCase() || 'sign'}_${lang}.json`;
+    a.download = `${word.trim().toLowerCase() || 'custom_sign'}_${lang}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -665,14 +983,20 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setImportProgress({ active: true, pct, frames: fCount, error: '' });
         },
       });
-      commitFramesMutation(anchorHandsToWrists(extracted), 0);
+      const anchored = anchorHandsToWrists(extracted);
+      dispatch({
+        type: 'APPLY_MUTATION',
+        nextFrames: anchored,
+        nextIdx: 0,
+        nextKeyframes: [0, anchored.length - 1],
+        label: 'Import video clip',
+      });
       setSourceType('video_import');
       setTweenAnchorA(0);
-      setTweenAnchorB(Math.max(1, extracted.length - 1));
-      setKeyframes(new Set([0, extracted.length - 1]));
+      setTweenAnchorB(Math.max(1, anchored.length - 1));
       setImportModalOpen(false);
-      setImportProgress({ active: false, pct: 100, frames: extracted.length, error: '' });
-      toast.success(`Imported ${extracted.length} tracked frames from ${file.name}`);
+      setImportProgress({ active: false, pct: 100, frames: anchored.length, error: '' });
+      toast.success(`Imported ${anchored.length} tracked frames from ${file.name}`);
     } catch (err: any) {
       setImportProgress({
         active: false,
@@ -799,19 +1123,24 @@ const StudioPage: React.FC<StudioPageProps> = ({
       return;
     }
     const cleanFrames = anchorHandsToWrists(recordedFrames);
-    commitFramesMutation(cleanFrames, 0);
+    dispatch({
+      type: 'APPLY_MUTATION',
+      nextFrames: cleanFrames,
+      nextIdx: 0,
+      nextKeyframes: [0, cleanFrames.length - 1],
+      label: 'Load webcam recording',
+    });
     setSourceType('webcam');
     setTweenAnchorA(0);
     setTweenAnchorB(cleanFrames.length - 1);
-    setKeyframes(new Set([0, cleanFrames.length - 1]));
     stopWebcamSession();
     setWebcamModalOpen(false);
-    toast.success(`Loaded ${cleanFrames.length} recorded webcam frames into timeline!`);
+    toast.success(`Loaded ${cleanFrames.length} recorded frames into timeline!`);
   };
 
   return (
     <div className="bsg-container studio-page">
-      {/* Header & Word Bar */}
+      {/* Header & Word Bar (Clean — no Admin Publish Mode badge & no forced default word) */}
       <div className="studio-header">
         <div className="studio-title-row">
           <div>
@@ -819,9 +1148,6 @@ const StudioPage: React.FC<StudioPageProps> = ({
               <h1 style={{ fontSize: 'clamp(1.25rem, 2.2vw, 1.65rem)', fontWeight: 600, letterSpacing: '-0.02em' }}>
                 3D Pose &amp; Sign Studio
               </h1>
-              <span className="badge badge-green">
-                {user?.isAdmin ? 'Admin Publish Mode' : user ? 'Contributor Mode' : 'Sandbox Preview'}
-              </span>
               {activeReviewEdit && (
                 <span className="badge badge-amber">
                   Reviewing Edit #{activeReviewEdit.id} ({activeReviewEdit.username})
@@ -829,7 +1155,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
               )}
             </div>
             <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', marginTop: 3 }}>
-              Drag, rotate, or stretch 3D joints frame-by-frame, import videos or record webcam clips, and submit fixes.
+              Load a sign, import a video, record webcam clips, or animate from a blank rig with multi-frame pose tools.
             </p>
           </div>
 
@@ -873,7 +1199,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
               aria-label="Sign language dataset"
               value={lang}
               onChange={(e) => setLang(e.target.value as 'fsl' | 'asl')}
-              style={{ width: 92 }}
+              style={{ width: 88 }}
             >
               <option value="fsl">FSL</option>
               <option value="asl">ASL</option>
@@ -882,10 +1208,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
               type="text"
               className="input"
               aria-label="Target sign word"
-              placeholder="Word to edit (e.g. you)…"
+              placeholder="Enter sign word to load or create…"
               value={word}
               onChange={(e) => setWord(e.target.value)}
-              style={{ minWidth: 165, maxWidth: 220 }}
+              style={{ minWidth: 210, maxWidth: 245 }}
             />
             <button type="submit" className="btn btn-outline btn-sm" disabled={loadingWord}>
               <RefreshCw size={13} className={loadingWord ? 'bsg-spin' : ''} aria-hidden="true" />
@@ -895,22 +1221,31 @@ const StudioPage: React.FC<StudioPageProps> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => {
-                commitFramesMutation(createNeutralSequence(28), 0);
+                const fresh = createNeutralSequence(28);
+                dispatch({
+                  type: 'APPLY_MUTATION',
+                  nextFrames: fresh,
+                  nextIdx: 0,
+                  nextKeyframes: [0, fresh.length - 1],
+                  label: 'Reset to neutral rig',
+                });
+                setTweenAnchorA(0);
+                setTweenAnchorB(fresh.length - 1);
                 setSourceType('blank');
                 setActiveReviewEdit(null);
-                toast.info('Initialized fresh 28-frame neutral timeline.');
+                toast.info('Reset to 28-frame neutral timeline.');
               }}
             >
-              <Plus size={13} aria-hidden="true" /> New Blank
+              <Plus size={13} aria-hidden="true" /> Blank Rig
             </button>
           </form>
 
-          <div className="studio-quick-chips" aria-label="Quick word presets">
+          <div className="studio-quick-chips" aria-label="Quick sample signs">
             {QUICK_WORDS.map((w) => (
               <button
                 key={w}
                 type="button"
-                className={`bsg-chip${word.toLowerCase() === w ? ' is-active' : ''}`}
+                className={`bsg-chip${word.trim().toLowerCase() === w ? ' is-active' : ''}`}
                 onClick={() => loadWordSkeleton(w, lang)}
               >
                 {w}
@@ -919,11 +1254,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
           </div>
 
           <div className="studio-publish-group">
-            {onTestInTranslator && (
+            {onTestInTranslator && word.trim() && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => onTestInTranslator(word.trim() || 'you', lang)}
+                onClick={() => onTestInTranslator(word.trim(), lang)}
               >
                 <Sparkles size={13} aria-hidden="true" /> Test Live
               </button>
@@ -955,15 +1290,15 @@ const StudioPage: React.FC<StudioPageProps> = ({
         <div
           className="card"
           style={{
-            padding: '12px 16px',
-            marginBottom: 12,
+            padding: '10px 14px',
+            marginBottom: 10,
             borderColor: 'color-mix(in srgb, var(--amber) 45%, transparent)',
             background: 'var(--amber-soft)',
             display: 'flex',
             flexWrap: 'wrap',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
+            gap: 10,
           }}
         >
           <div style={{ display: 'grid', gap: 2 }}>
@@ -1013,7 +1348,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Select Joint (V)"
             onClick={() => setGizmoTool('select')}
           >
-            <KeyRound size={16} aria-hidden="true" />
+            <KeyRound size={15} aria-hidden="true" />
             <span>Select</span>
           </button>
           <button
@@ -1022,7 +1357,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Drag / Move Joint (G)"
             onClick={() => setGizmoTool('translate')}
           >
-            <Move size={16} aria-hidden="true" />
+            <Move size={15} aria-hidden="true" />
             <span>Move</span>
           </button>
           <button
@@ -1031,7 +1366,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Rotate Joint (R)"
             onClick={() => setGizmoTool('rotate')}
           >
-            <RotateCw size={16} aria-hidden="true" />
+            <RotateCw size={15} aria-hidden="true" />
             <span>Rotate</span>
           </button>
           <button
@@ -1040,8 +1375,18 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Stretch / Scale Limb or Hand (S)"
             onClick={() => setGizmoTool('scale')}
           >
-            <Scaling size={16} aria-hidden="true" />
+            <Scaling size={15} aria-hidden="true" />
             <span>Stretch</span>
+          </button>
+
+          <button
+            type="button"
+            className="studio-tool-btn"
+            title="Toggle Gizmo Axis Space (World vs Local)"
+            onClick={() => setGizmoSpace((s) => (s === 'world' ? 'local' : 'world'))}
+          >
+            <FlipHorizontal2 size={14} aria-hidden="true" />
+            <span>{gizmoSpace === 'world' ? 'World' : 'Local'}</span>
           </button>
 
           <div className="studio-tool-sep" />
@@ -1052,7 +1397,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Show 3D Armature Bones"
             onClick={() => setShowRig((v) => !v)}
           >
-            <Activity size={16} aria-hidden="true" />
+            <Activity size={15} aria-hidden="true" />
             <span>Rig</span>
           </button>
           <button
@@ -1061,7 +1406,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="Natural Auto-Elbow IK"
             onClick={() => setAutoElbowIk((v) => !v)}
           >
-            <Anchor size={16} aria-hidden="true" />
+            <Anchor size={15} aria-hidden="true" />
             <span>IK</span>
           </button>
           <button
@@ -1070,7 +1415,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             title="2D Onion Skin Ghosting"
             onClick={() => setOnionSkin((v) => !v)}
           >
-            <Layers size={16} aria-hidden="true" />
+            <Layers size={15} aria-hidden="true" />
             <span>Onion</span>
           </button>
 
@@ -1079,22 +1424,22 @@ const StudioPage: React.FC<StudioPageProps> = ({
           <button
             type="button"
             className="studio-tool-btn"
-            title="Undo (Ctrl+Z)"
-            disabled={undoStack.length === 0}
-            onClick={undo}
+            title={past.length > 0 ? `Undo: ${past[past.length - 1].label} (Ctrl+Z)` : 'Nothing to undo'}
+            disabled={past.length === 0}
+            onClick={() => dispatch({ type: 'UNDO' })}
           >
-            <Undo2 size={16} aria-hidden="true" />
-            <span>Undo</span>
+            <Undo2 size={15} aria-hidden="true" />
+            <span>Undo{past.length > 0 ? ` (${past.length})` : ''}</span>
           </button>
           <button
             type="button"
             className="studio-tool-btn"
-            title="Redo (Ctrl+Shift+Z)"
-            disabled={redoStack.length === 0}
-            onClick={redo}
+            title={future.length > 0 ? `Redo: ${future[0].label} (Ctrl+Y)` : 'Nothing to redo'}
+            disabled={future.length === 0}
+            onClick={() => dispatch({ type: 'REDO' })}
           >
-            <Redo2 size={16} aria-hidden="true" />
-            <span>Redo</span>
+            <Redo2 size={15} aria-hidden="true" />
+            <span>Redo{future.length > 0 ? ` (${future.length})` : ''}</span>
           </button>
         </aside>
 
@@ -1113,15 +1458,55 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   2D Landmarks
                 </button>
               </div>
-              <button
-                type="button"
-                className={`btn btn-sm ${showRefPip ? 'btn-primary' : 'btn-outline'}`}
-                onClick={() => setShowRefPip((v) => !v)}
-              >
-                <Video size={13} aria-hidden="true" /> Reference
-              </button>
+              {refVideoUrl && (
+                <button
+                  type="button"
+                  className={`btn btn-sm ${showRefPip ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setShowRefPip((v) => !v)}
+                >
+                  <Video size={13} aria-hidden="true" /> Reference
+                </button>
+              )}
             </div>
 
+            {/* Frame Edit Scope Switcher */}
+            <div className="bsg-seg studio-scope-seg" role="group" aria-label="Frame edit scope">
+              <button
+                type="button"
+                title="Only edit the current frame"
+                aria-pressed={editScope === 'single'}
+                onClick={() => setEditScope('single')}
+              >
+                1 Frame
+              </button>
+              <button
+                type="button"
+                title="Proportional Editing (O) — smoothly blends across nearby frames"
+                aria-pressed={editScope === 'feather'}
+                onClick={() => setEditScope('feather')}
+              >
+                Smooth ±{featherRadius}
+              </button>
+              <button
+                type="button"
+                title="Apply edits across Anchor A to B"
+                aria-pressed={editScope === 'range'}
+                onClick={() => setEditScope('range')}
+              >
+                Range A–B
+              </button>
+              <button
+                type="button"
+                title="Apply edits across ALL frames in the clip"
+                aria-pressed={editScope === 'all'}
+                onClick={() => setEditScope('all')}
+              >
+                All Frames
+              </button>
+            </div>
+          </div>
+
+          <div className="studio-joint-strip">
             <div className="studio-joint-pills" aria-label="Active joint target">
               {JOINT_LABELS.map((j) => (
                 <button
@@ -1143,12 +1528,13 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 isPlaying={isPlaying}
                 selectedJoint={selectedJoint}
                 gizmoTool={gizmoTool}
+                gizmoSpace={gizmoSpace}
                 showRig={showRig}
                 autoElbowIk={autoElbowIk}
                 onSelectJoint={setSelectedJoint}
-                onLiveFrameChange={handleLiveCurrentFrameEdit}
-                onBeginStroke={handleBeginStroke}
-                onEndStroke={handleEndStroke}
+                onLiveFrameChange={handleLiveFrameEdit}
+                onBeginStroke={() => beginStroke(`Gizmo ${gizmoTool} ${selectedJoint || 'joint'}`)}
+                onEndStroke={endStroke}
               />
             )}
             {viewMode !== '3d' && (
@@ -1157,17 +1543,22 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 prevFrame={safeIdx > 1 ? frames[safeIdx - 2] : frames[0]}
                 nextFrame={safeIdx + 2 < frames.length ? frames[safeIdx + 2] : frames[frames.length - 1]}
                 onionSkin={onionSkin}
-                onLiveFrameChange={handleLiveCurrentFrameEdit}
-                onBeginStroke={handleBeginStroke}
-                onEndStroke={handleEndStroke}
+                onLiveFrameChange={handleLiveFrameEdit}
+                onBeginStroke={() => beginStroke('Drag 2D landmark')}
+                onEndStroke={endStroke}
               />
             )}
 
             {showRefPip && refVideoUrl && (
               <div className="studio-ref-pip">
                 <div className="studio-ref-pip__bar">
-                  <span>Reference · {word}</span>
-                  <button type="button" className="btn btn-ghost btn-sm" style={{ padding: '0 4px' }} onClick={() => setShowRefPip(false)}>
+                  <span>Reference · {word || 'preview'}</span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '0 4px' }}
+                    onClick={() => setShowRefPip(false)}
+                  >
                     <X size={12} />
                   </button>
                 </div>
@@ -1197,7 +1588,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           <div className="studio-inspector-body">
             {inspectorTab === 'hand' && (
               <div className="studio-insp-stack">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                   <div className="bsg-seg" role="group" aria-label="Target hand">
                     <button type="button" aria-pressed={activeHandSide === 'right'} onClick={() => setActiveHandSide('right')}>
                       Right Hand
@@ -1208,26 +1599,38 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   </div>
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
-                    title="Rotate wrist axis"
+                    className="btn btn-outline btn-sm"
+                    title="Copy this handshape across Anchor A to B without erasing arm movement"
                     onClick={() => {
-                      setSelectedJoint(activeHandSide === 'right' ? 'R_WRIST' : 'L_WRIST');
-                      setGizmoTool('rotate');
+                      const a = Math.min(tweenAnchorA, tweenAnchorB);
+                      const b = Math.max(tweenAnchorA, tweenAnchorB);
+                      dispatch({
+                        type: 'APPLY_MUTATION',
+                        nextFrames: copyHandShapeToRange(frames, a, b, currentFrame, activeHandSide),
+                        label: `Copy handshape ${a + 1}→${b + 1}`,
+                      });
+                      toast.success(`Applied ${activeHandSide} handshape to frames ${a + 1}–${b + 1}`);
                     }}
                   >
-                    <RotateCw size={13} /> Pivot
+                    Apply → A–B
                   </button>
                 </div>
 
+                {/* Quick Hand Presets */}
                 <div>
-                  <span className="bsg-label" style={{ marginBottom: 6 }}>Quick Handshapes</span>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  <span className="bsg-label" style={{ marginBottom: 5 }}>
+                    Quick Handshapes ({editScope === 'all' ? 'All frames' : editScope === 'range' ? 'A–B' : editScope === 'feather' ? `±${featherRadius}` : 'Frame'})
+                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                     {PRESET_LIST.map((p) => (
                       <button
                         key={p.id}
                         type="button"
                         className="bsg-chip"
-                        onClick={() => mutateCurrentFrame((f) => applyHandPreset(f, activeHandSide, p.id))}
+                        onClick={() => {
+                          setHandDraft(null);
+                          applyScopedUpdater(`${p.label} preset`, (f) => applyHandPreset(f, activeHandSide, p.id));
+                        }}
                       >
                         {p.label}
                       </button>
@@ -1235,6 +1638,144 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   </div>
                 </div>
 
+                {/* Biomechanical Wrist Spin / Flex */}
+                <div>
+                  <span className="bsg-label" style={{ marginBottom: 5 }}>Palm Rotation (Wrist Axis)</span>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Roll palm −', (f, w) => rollHandLocal(f, activeHandSide, -0.35 * w, 0, 0))}
+                    >
+                      Spin −
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Roll palm +', (f, w) => rollHandLocal(f, activeHandSide, 0.35 * w, 0, 0))}
+                    >
+                      Spin +
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Tilt palm fwd', (f, w) => rollHandLocal(f, activeHandSide, 0, 0.28 * w, 0))}
+                    >
+                      Flex +
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Tilt palm back', (f, w) => rollHandLocal(f, activeHandSide, 0, -0.28 * w, 0))}
+                    >
+                      Extend
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Turn yaw −', (f, w) => rollHandLocal(f, activeHandSide, 0, 0, -0.28 * w))}
+                    >
+                      Turn −
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Turn yaw +', (f, w) => rollHandLocal(f, activeHandSide, 0, 0, 0.28 * w))}
+                    >
+                      Turn +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Multi-Finger Group Master Sliders */}
+                <div className="studio-finger-card" style={{ borderColor: 'color-mix(in srgb, var(--green) 35%, transparent)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 12 }}>Multi-Finger Group</strong>
+                    <div style={{ display: 'flex', gap: 3 }}>
+                      <button
+                        type="button"
+                        className="studio-mini-pill"
+                        onClick={() => setSelectedFingers(new Set([0, 1, 2, 3, 4]))}
+                      >
+                        All 5
+                      </button>
+                      <button
+                        type="button"
+                        className="studio-mini-pill"
+                        onClick={() => setSelectedFingers(new Set([1, 2, 3, 4]))}
+                      >
+                        4 Fingers
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, margin: '2px 0 4px' }}>
+                    {FINGER_NAMES.map((fn, i) => {
+                      const on = selectedFingers.has(i);
+                      return (
+                        <button
+                          key={fn}
+                          type="button"
+                          className={`studio-mini-pill${on ? ' is-on' : ''}`}
+                          onClick={() => {
+                            setSelectedFingers((prev) => {
+                              const n = new Set(prev);
+                              if (n.has(i)) n.delete(i);
+                              else n.add(i);
+                              return n;
+                            });
+                          }}
+                        >
+                          {fn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="studio-slider-head">
+                    <span>Selected Curl</span>
+                    <span className="mono">{Math.round(groupCurlAvg * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    aria-label="Selected fingers group curl"
+                    value={groupCurlAvg}
+                    onPointerDown={() => beginStroke('Group finger curl')}
+                    onChange={(e) => {
+                      const curl = Number(e.target.value);
+                      const nextFingers = handCtrls.fingers.map((fp, i) =>
+                        selectedFingers.has(i) ? { ...fp, curl } : { ...fp },
+                      ) as HandControlsState['fingers'];
+                      previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger curl');
+                    }}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
+                  />
+                  <div className="studio-splay-row">
+                    <span>Spread</span>
+                    <input
+                      type="range"
+                      min={-0.35}
+                      max={0.4}
+                      step={0.02}
+                      aria-label="Selected fingers group splay"
+                      value={groupSplayAvg}
+                      onPointerDown={() => beginStroke('Group finger splay')}
+                      onChange={(e) => {
+                        const splay = Number(e.target.value);
+                        const nextFingers = handCtrls.fingers.map((fp, i) =>
+                          selectedFingers.has(i) ? { ...fp, splay } : { ...fp },
+                        ) as HandControlsState['fingers'];
+                        previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger splay');
+                      }}
+                      onPointerUp={endStroke}
+                      onBlur={endStroke}
+                    />
+                  </div>
+                </div>
+
+                {/* Hand Scale */}
                 <div className="studio-slider-row">
                   <div className="studio-slider-head">
                     <span>Hand Scale / Size</span>
@@ -1246,15 +1787,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     max={1.4}
                     step={0.02}
                     value={handCtrls.scale}
-                    onChange={(e) => {
-                      const nextScale = Number(e.target.value);
-                      mutateCurrentFrame((f) => applyHandControls(f, activeHandSide, { ...handCtrls, scale: nextScale }));
-                    }}
+                    onPointerDown={() => beginStroke('Hand scale')}
+                    onChange={(e) => previewHandCtrlsLive({ ...handCtrls, scale: Number(e.target.value) }, 'Hand scale')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
 
+                {/* Individual Finger Curl & Splay */}
                 <div className="studio-finger-list">
-                  <span className="bsg-label" style={{ marginBottom: 4 }}>Finger Curl &amp; Splay</span>
+                  <span className="bsg-label" style={{ marginBottom: 2 }}>Individual Fingers</span>
                   {FINGER_NAMES.map((fname, idx) => {
                     const param = handCtrls.fingers[idx];
                     return (
@@ -1267,37 +1809,40 @@ const StudioPage: React.FC<StudioPageProps> = ({
                           type="range"
                           min={0}
                           max={1}
-                          step={0.02}
+                          step={0.01}
                           aria-label={`${fname} curl`}
                           value={param.curl}
+                          onPointerDown={() => beginStroke(`${fname} curl`)}
                           onChange={(e) => {
                             const curl = Number(e.target.value);
                             const nextFingers = handCtrls.fingers.map((fp, i) =>
                               i === idx ? { ...fp, curl } : { ...fp },
-                            ) as typeof handCtrls.fingers;
-                            mutateCurrentFrame((f) =>
-                              applyHandControls(f, activeHandSide, { ...handCtrls, fingers: nextFingers }),
-                            );
+                            ) as HandControlsState['fingers'];
+                            previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} curl`);
                           }}
+                          onPointerUp={endStroke}
+                          onBlur={endStroke}
                         />
                         <div className="studio-splay-row">
                           <span>Splay</span>
+                          <span className="mono" style={{ minWidth: 34 }}>{param.splay >= 0 ? '+' : ''}{param.splay.toFixed(2)}</span>
                           <input
                             type="range"
                             min={-0.35}
                             max={0.4}
-                            step={0.02}
+                            step={0.01}
                             aria-label={`${fname} splay`}
                             value={param.splay}
+                            onPointerDown={() => beginStroke(`${fname} splay`)}
                             onChange={(e) => {
                               const splay = Number(e.target.value);
                               const nextFingers = handCtrls.fingers.map((fp, i) =>
                                 i === idx ? { ...fp, splay } : { ...fp },
-                              ) as typeof handCtrls.fingers;
-                              mutateCurrentFrame((f) =>
-                                applyHandControls(f, activeHandSide, { ...handCtrls, fingers: nextFingers }),
-                              );
+                              ) as HandControlsState['fingers'];
+                              previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} splay`);
                             }}
+                            onPointerUp={endStroke}
+                            onBlur={endStroke}
                           />
                         </div>
                       </div>
@@ -1310,7 +1855,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             {inspectorTab === 'transform' && (
               <div className="studio-insp-stack">
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                  Precision nudges for <strong style={{ color: 'var(--fg)' }}>{selectedJoint || 'None'}</strong> (frame #{safeIdx}).
+                  Precision nudges for <strong style={{ color: 'var(--fg)' }}>{selectedJoint || 'None'}</strong> ({editScope}).
                 </p>
 
                 {selectedJoint ? (
@@ -1318,34 +1863,34 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     <div>
                       <span className="bsg-label">Nudge Position (Move)</span>
                       <div className="studio-nudge-grid">
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, -0.025, 0, 0, autoElbowIk))}>X −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, 0.025, 0, 0, autoElbowIk))}>X +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, 0, -0.025, 0, autoElbowIk))}>Up</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, 0, 0.025, 0, autoElbowIk))}>Down</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, 0, 0, -0.05, autoElbowIk))}>Fwd</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => moveJointMP(f, selectedJoint, 0, 0, 0.05, autoElbowIk))}>Back</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} X−`, (f, w) => moveJointMP(f, selectedJoint, -0.025 * w, 0, 0, autoElbowIk))}>X −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} X+`, (f, w) => moveJointMP(f, selectedJoint, 0.025 * w, 0, 0, autoElbowIk))}>X +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Up`, (f, w) => moveJointMP(f, selectedJoint, 0, -0.025 * w, 0, autoElbowIk))}>Up</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Down`, (f, w) => moveJointMP(f, selectedJoint, 0, 0.025 * w, 0, autoElbowIk))}>Down</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Fwd`, (f, w) => moveJointMP(f, selectedJoint, 0, 0, -0.05 * w, autoElbowIk))}>Fwd</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Back`, (f, w) => moveJointMP(f, selectedJoint, 0, 0, 0.05 * w, autoElbowIk))}>Back</button>
                       </div>
                     </div>
 
                     <div>
                       <span className="bsg-label">Rotate Euler Step (12 deg)</span>
                       <div className="studio-nudge-grid">
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, 0.21, 0, 0))}>Pitch +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, -0.21, 0, 0))}>Pitch −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, 0, 0.21, 0))}>Yaw +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, 0, -0.21, 0))}>Yaw −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, 0, 0, 0.21))}>Roll +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => mutateCurrentFrame((f) => rotateJointEuler(f, selectedJoint, 0, 0, -0.21))}>Roll −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0.21 * w, 0, 0))}>Pitch +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, -0.21 * w, 0, 0))}>Pitch −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0.21 * w, 0))}>Yaw +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, -0.21 * w, 0))}>Yaw −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0, 0.21 * w))}>Roll +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0, -0.21 * w))}>Roll −</button>
                       </div>
                     </div>
 
                     <div>
                       <span className="bsg-label">Stretch / Reach</span>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => mutateCurrentFrame((f) => stretchJointScale(f, selectedJoint, 0.92))}>
+                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Shrink ${selectedJoint}`, (f, w) => stretchJointScale(f, selectedJoint, 1 - 0.08 * w))}>
                           Shrink 8%
                         </button>
-                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => mutateCurrentFrame((f) => stretchJointScale(f, selectedJoint, 1.08))}>
+                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Stretch ${selectedJoint}`, (f, w) => stretchJointScale(f, selectedJoint, 1 + 0.08 * w))}>
                           Stretch 8%
                         </button>
                       </div>
@@ -1357,13 +1902,27 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   </p>
                 )}
 
-                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'grid', gap: 8 }}>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'grid', gap: 8 }}>
+                  <div className="studio-slider-row">
+                    <div className="studio-slider-head">
+                      <span>Proportional Smooth Radius</span>
+                      <span className="mono">±{featherRadius} frames</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={2}
+                      max={20}
+                      step={1}
+                      value={featherRadius}
+                      onChange={(e) => setFeatherRadius(Number(e.target.value))}
+                    />
+                  </div>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    onClick={() => mutateCurrentFrame((f) => mirrorPoseFrame(f))}
+                    onClick={() => applyScopedUpdater('Mirror L ↔ R', (f) => mirrorPoseFrame(f))}
                   >
-                    <FlipHorizontal2 size={14} aria-hidden="true" /> Mirror Left ↔ Right Frame
+                    <FlipHorizontal2 size={14} aria-hidden="true" /> Mirror Left ↔ Right
                   </button>
                 </div>
               </div>
@@ -1382,9 +1941,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     max={0.45}
                     step={0.02}
                     value={faceCtrls.headYaw}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, headYaw: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Head yaw')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, headYaw: Number(e.target.value) }, 'Head yaw')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
                 <div className="studio-slider-row">
@@ -1398,9 +1958,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     max={0.35}
                     step={0.02}
                     value={faceCtrls.headPitch}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, headPitch: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Head pitch')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, headPitch: Number(e.target.value) }, 'Head pitch')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
                 <div className="studio-slider-row">
@@ -1414,9 +1975,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     max={0.35}
                     step={0.02}
                     value={faceCtrls.headRoll}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, headRoll: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Head roll')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, headRoll: Number(e.target.value) }, 'Head roll')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
                 <div className="studio-slider-row">
@@ -1428,11 +1990,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     type="range"
                     min={0}
                     max={1}
-                    step={0.04}
+                    step={0.03}
                     value={faceCtrls.smile}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, smile: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Smile')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, smile: Number(e.target.value) }, 'Smile')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
                 <div className="studio-slider-row">
@@ -1444,11 +2007,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     type="range"
                     min={0}
                     max={1}
-                    step={0.04}
+                    step={0.03}
                     value={faceCtrls.jawOpen}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, jawOpen: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Mouth open')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, jawOpen: Number(e.target.value) }, 'Mouth open')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
                 <div className="studio-slider-row">
@@ -1460,11 +2024,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     type="range"
                     min={-0.4}
                     max={1}
-                    step={0.05}
+                    step={0.04}
                     value={faceCtrls.browUp}
-                    onChange={(e) =>
-                      mutateCurrentFrame((f) => applyFaceControls(f, { ...faceCtrls, browUp: Number(e.target.value) }))
-                    }
+                    onPointerDown={() => beginStroke('Eyebrow raise')}
+                    onChange={(e) => previewFaceCtrlsLive({ ...faceCtrls, browUp: Number(e.target.value) }, 'Eyebrow raise')}
+                    onPointerUp={endStroke}
+                    onBlur={endStroke}
                   />
                 </div>
               </div>
@@ -1488,10 +2053,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    style={{ marginTop: 6 }}
+                    style={{ marginTop: 4 }}
                     onClick={() => {
                       const next = bakeSpeedRetiming(frames, bakeSpeed);
-                      commitFramesMutation(next, 0);
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: next, nextIdx: 0, label: `Bake ${bakeSpeed.toFixed(1)}x speed` });
                       setBakeSpeed(1.0);
                       toast.success(`Resampled clip to ${next.length} frames.`);
                     }}
@@ -1500,23 +2065,50 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   </button>
                 </div>
 
-                <div style={{ display: 'grid', gap: 6 }}>
-                  <span className="bsg-label">Whole-Clip Cleanup</span>
+                <div style={{ display: 'grid', gap: 5 }}>
+                  <span className="bsg-label">Whole-Clip &amp; Keyframe Tools</span>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    onClick={() => {
-                      commitFramesMutation(smoothTimelineFrames(frames, 1));
-                      toast.success('Smoothed jitter across timeline.');
-                    }}
+                    onClick={handleTweenAllKeyframes}
                   >
-                    <Sparkles size={13} aria-hidden="true" /> Smooth Jitter Pass
+                    <KeyRound size={13} aria-hidden="true" /> Tween All Marked Keyframes
                   </button>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
                     onClick={() => {
-                      commitFramesMutation(anchorHandsToWrists(frames));
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: blendRestEnds(frames, 6), label: 'Blend rest ends' });
+                      toast.success('Added smooth ease-in/out rest transitions at ends.');
+                    }}
+                  >
+                    <Sparkles size={13} aria-hidden="true" /> Blend Start/End Into Neutral
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: smoothTimelineFrames(frames, 1), label: 'Smooth jitter' });
+                      toast.success('Smoothed jitter across timeline.');
+                    }}
+                  >
+                    <Activity size={13} aria-hidden="true" /> Smooth Jitter Pass
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: reverseSequence(frames), label: 'Reverse clip' });
+                      toast.success('Reversed timeline frame order.');
+                    }}
+                  >
+                    <ArrowLeftRight size={13} aria-hidden="true" /> Reverse Clip Order
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: anchorHandsToWrists(frames), label: 'Anchor wrists' });
                       toast.success('Re-anchored all hands to pose wrists.');
                     }}
                   >
@@ -1529,8 +2121,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   <textarea
                     id="studio-notes"
                     className="input"
-                    rows={3}
-                    placeholder="Describe what you fixed (e.g. Straightened index finger on frames 8–22 for 'you')…"
+                    rows={2}
+                    placeholder="Notes about this sign fix…"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                   />
@@ -1545,7 +2137,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       <section className="studio-timeline card" aria-label="Animation timeline and dopesheet">
         <div className="studio-timeline-toolbar">
           <div className="studio-transport">
-            <button type="button" className="btn btn-ghost btn-sm" title="First frame" onClick={() => { setIsPlaying(false); setFrameIdx(0); }}>
+            <button type="button" className="btn btn-ghost btn-sm" title="First frame" onClick={() => { setIsPlaying(false); dispatch({ type: 'SET_FRAME_IDX', idx: 0 }); }}>
               <SkipBack size={14} aria-hidden="true" />
             </button>
             <button
@@ -1557,7 +2149,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
               {isPlaying ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
               {isPlaying ? 'Pause' : 'Play'}
             </button>
-            <button type="button" className="btn btn-ghost btn-sm" title="Last frame" onClick={() => { setIsPlaying(false); setFrameIdx(frames.length - 1); }}>
+            <button type="button" className="btn btn-ghost btn-sm" title="Last frame" onClick={() => { setIsPlaying(false); dispatch({ type: 'SET_FRAME_IDX', idx: frames.length - 1 }); }}>
               <SkipForward size={14} aria-hidden="true" />
             </button>
             <button
@@ -1572,7 +2164,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
               aria-label="Preview playback speed"
               value={playbackSpeed}
               onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-              style={{ width: 78, padding: '4px 8px', fontSize: 12 }}
+              style={{ width: 76, padding: '4px 8px', fontSize: 12 }}
             >
               <option value={0.25}>0.25x</option>
               <option value={0.5}>0.5x</option>
@@ -1588,11 +2180,19 @@ const StudioPage: React.FC<StudioPageProps> = ({
           </div>
 
           <div className="studio-timeline-ops">
+            <button
+              type="button"
+              className={`btn btn-sm ${keyframeSet.has(safeIdx) ? 'btn-primary' : 'btn-outline'}`}
+              title="Toggle Keyframe marker (K)"
+              onClick={() => dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx })}
+            >
+              <KeyRound size={12} aria-hidden="true" /> Key
+            </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={insertFrameAfter}>
               <Copy size={13} aria-hidden="true" /> + Dup Frame
             </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={deleteCurrentFrame}>
-              <Trash2 size={13} aria-hidden="true" /> Del Frame
+              <Trash2 size={13} aria-hidden="true" /> Del
             </button>
             <button
               type="button"
@@ -1608,7 +2208,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
               type="button"
               className="btn btn-outline btn-sm"
               disabled={!copiedPose}
-              onClick={() => copiedPose && mutateCurrentFrame(() => cloneFrame(copiedPose))}
+              onClick={() =>
+                copiedPose &&
+                applyScopedUpdater('Paste pose', () => cloneFrame(copiedPose))
+              }
             >
               <ClipboardPaste size={13} aria-hidden="true" /> Paste
             </button>
@@ -1640,14 +2243,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
             aria-label="Animation timeline scrubber"
             onChange={(e) => {
               setIsPlaying(false);
-              setFrameIdx(Number(e.target.value));
+              dispatch({ type: 'SET_FRAME_IDX', idx: Number(e.target.value) });
             }}
             className="studio-scrubber-input"
           />
           <div className="studio-dopesheet-cells">
             {frames.map((_, idx) => {
               const isCur = idx === safeIdx;
-              const isKey = keyframes.has(idx);
+              const isKey = keyframeSet.has(idx);
               const inRange =
                 idx >= Math.min(tweenAnchorA, tweenAnchorB) &&
                 idx <= Math.max(tweenAnchorA, tweenAnchorB);
@@ -1659,7 +2262,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   className={`studio-frame-cell${isCur ? ' is-current' : ''}${isKey ? ' is-key' : ''}${inRange ? ' is-in-range' : ''}`}
                   onClick={() => {
                     setIsPlaying(false);
-                    setFrameIdx(idx);
+                    dispatch({ type: 'SET_FRAME_IDX', idx });
                   }}
                 >
                   {isKey && <span className="studio-key-diamond" />}
@@ -1751,9 +2354,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
             <div className="studio-webcam-stage">
               <video ref={webcamVideoRef} muted playsInline style={{ display: 'none' }} />
               <canvas ref={webcamCanvasRef} width={640} height={480} style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-              {countdownNum > 0 && (
-                <div className="studio-webcam-countdown">{countdownNum}</div>
-              )}
+              {countdownNum > 0 && <div className="studio-webcam-countdown">{countdownNum}</div>}
               {webcamStatus === 'loading' && (
                 <div className="studio-webcam-overlay">Initializing MediaPipe Holistic…</div>
               )}
@@ -1860,9 +2461,5 @@ const StudioPage: React.FC<StudioPageProps> = ({
     </div>
   );
 };
-
-function clampVal(v: number, lo: number, hi: number) {
-  return Math.max(lo, Math.min(hi, v));
-}
 
 export default StudioPage;

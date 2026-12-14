@@ -294,7 +294,7 @@ export function moveJointMP(
   return next;
 }
 
-/** Rotates hand/limb around joint pivot in avatar orientation space. */
+/** Rotates hand/limb around joint pivot in avatar orientation space with matching pose Z scaling. */
 export function rotateJointEuler(
   frame: PoseFrame,
   jointId: StudioJointId,
@@ -304,9 +304,10 @@ export function rotateJointEuler(
 ): PoseFrame {
   const next = cloneFrame(frame);
   const pose = ensureFramePose(next);
+  const { metricScale } = getPoseMetricFrame(pose);
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
 
-  const rotatePtAboutPivot = (pt: PoseLandmark, pivot: PoseLandmark) => {
+  const rotateHandPtAboutPivot = (pt: PoseLandmark, pivot: PoseLandmark) => {
     const v = new THREE.Vector3(
       (pt.x - pivot.x) * MP_VIDEO_ASPECT,
       -(pt.y - pivot.y),
@@ -315,6 +316,17 @@ export function rotateJointEuler(
     pt.x = pivot.x + v.x / MP_VIDEO_ASPECT;
     pt.y = pivot.y - v.y;
     pt.z = (pivot.z ?? 0) - v.z / MP_VIDEO_ASPECT;
+  };
+
+  const rotatePosePtAboutPivot = (pt: PoseLandmark, pivot: PoseLandmark) => {
+    const v = new THREE.Vector3(
+      (pt.x - pivot.x) * metricScale,
+      -(pt.y - pivot.y) * metricScale,
+      -((pt.z ?? 0) - (pivot.z ?? 0)) * 0.22,
+    ).applyQuaternion(q);
+    pt.x = pivot.x + v.x / metricScale;
+    pt.y = pivot.y - v.y / metricScale;
+    pt.z = (pivot.z ?? 0) - v.z / 0.22;
   };
 
   if (jointId === 'L_WRIST' || jointId === 'R_WRIST') {
@@ -326,7 +338,7 @@ export function rotateJointEuler(
     const hand = getHandArray(next, side)!;
     const pivot = cloneLandmark(hand[0]);
     for (let i = 1; i < hand.length; i++) {
-      rotatePtAboutPivot(hand[i], pivot);
+      rotateHandPtAboutPivot(hand[i], pivot);
     }
     return next;
   }
@@ -337,23 +349,17 @@ export function rotateJointEuler(
     const wrIdx = side === 'left' ? 15 : 16;
     const pivot = cloneLandmark(pose[elIdx]);
     const oldWr = cloneLandmark(pose[wrIdx]);
-    rotatePtAboutPivot(pose[wrIdx], pivot);
-    const dWrX = pose[wrIdx].x - oldWr.x;
-    const dWrY = pose[wrIdx].y - oldWr.y;
-    const dWrZ = (pose[wrIdx].z ?? 0) - (oldWr.z ?? 0);
+    rotatePosePtAboutPivot(pose[wrIdx], pivot);
+    const dx = pose[wrIdx].x - oldWr.x;
+    const dy = pose[wrIdx].y - oldWr.y;
+    const dz = (pose[wrIdx].z ?? 0) - (oldWr.z ?? 0);
     const hand = getHandArray(next, side);
     if (hand) {
-      const w0 = cloneLandmark(hand[0]);
       for (let i = 0; i < hand.length; i++) {
-        rotatePtAboutPivot(hand[i], pivot);
-      }
-      // Keep hand root pinned cleanly to moved pose wrist
-      const snapX = pose[wrIdx].x - hand[0].x;
-      const snapY = pose[wrIdx].y - hand[0].y;
-      const snapZ = (pose[wrIdx].z ?? 0) - (hand[0].z ?? 0);
-      if (Math.hypot(dWrX, dWrY, dWrZ) > 0 && Math.hypot(snapX, snapY, snapZ) > 0.002) {
-        const diff = w0.x - hand[0].x;
-        void diff;
+        hand[i].x += dx;
+        hand[i].y += dy;
+        hand[i].z = (hand[i].z ?? 0) + dz;
+        rotateHandPtAboutPivot(hand[i], hand[0]);
       }
     }
     return next;
@@ -365,12 +371,20 @@ export function rotateJointEuler(
     const elIdx = side === 'left' ? 13 : 14;
     const wrIdx = side === 'left' ? 15 : 16;
     const pivot = cloneLandmark(pose[shIdx]);
-    rotatePtAboutPivot(pose[elIdx], pivot);
-    rotatePtAboutPivot(pose[wrIdx], pivot);
+    const oldWr = cloneLandmark(pose[wrIdx]);
+    rotatePosePtAboutPivot(pose[elIdx], pivot);
+    rotatePosePtAboutPivot(pose[wrIdx], pivot);
+    const dx = pose[wrIdx].x - oldWr.x;
+    const dy = pose[wrIdx].y - oldWr.y;
+    const dz = (pose[wrIdx].z ?? 0) - (oldWr.z ?? 0);
     const hand = getHandArray(next, side);
     if (hand) {
+      const hPivot = cloneLandmark(hand[0]);
       for (let i = 0; i < hand.length; i++) {
-        rotatePtAboutPivot(hand[i], pivot);
+        rotateHandPtAboutPivot(hand[i], hPivot);
+        hand[i].x += dx;
+        hand[i].y += dy;
+        hand[i].z = (hand[i].z ?? 0) + dz;
       }
     }
     return next;
@@ -383,9 +397,9 @@ export function rotateJointEuler(
       y: (face[234].y + face[454].y) * 0.5,
       z: ((face[234].z ?? 0) + (face[454].z ?? 0)) * 0.5,
     };
-    for (const f of face) rotatePtAboutPivot(f, earMid);
+    for (const f of face) rotateHandPtAboutPivot(f, earMid);
     for (const idx of [0, 7, 8, 9, 10]) {
-      if (pose[idx]) rotatePtAboutPivot(pose[idx], earMid);
+      if (pose[idx]) rotatePosePtAboutPivot(pose[idx], earMid);
     }
     return next;
   }
@@ -497,7 +511,7 @@ function getPalmBasis(hand: PoseLandmark[], side: HandSide) {
   return { w0, pts, palmLen, eForward, eThumbEdge, ePalmOut };
 }
 
-/** Reads current biomechanical finger curls & splays from a hand in the PoseFrame. */
+/** Reads current biomechanical finger curls & splays cleanly (invertible 1:1 with applyHandControls). */
 export function extractHandControls(frame: PoseFrame, side: HandSide): HandControlsState {
   const hand = getHandArray(frame, side);
   if (!isHandDetected(hand)) {
@@ -505,7 +519,7 @@ export function extractHandControls(frame: PoseFrame, side: HandSide): HandContr
       detected: false,
       scale: 1,
       fingers: [
-        { curl: 0.2, splay: 0.25 },
+        { curl: 0.2, splay: 0.1 },
         { curl: 0.25, splay: 0 },
         { curl: 0.25, splay: 0 },
         { curl: 0.25, splay: 0 },
@@ -515,6 +529,7 @@ export function extractHandControls(frame: PoseFrame, side: HandSide): HandContr
   }
 
   const { pts, palmLen, eForward, eThumbEdge, ePalmOut } = getPalmBasis(hand, side);
+  const signDir = side === 'right' ? -1 : 1;
   const fingers: [FingerParam, FingerParam, FingerParam, FingerParam, FingerParam] = [
     { curl: 0, splay: 0 },
     { curl: 0, splay: 0 },
@@ -523,15 +538,23 @@ export function extractHandControls(frame: PoseFrame, side: HandSide): HandContr
     { curl: 0, splay: 0 },
   ];
 
-  // Thumb
-  const thumbVec = pts[4].clone().sub(pts[1]);
-  const thumbLen = Math.max(0.02, thumbVec.length());
-  const uThumb = thumbVec.clone().divideScalar(thumbLen);
-  const spreadOut = clamp(uThumb.dot(eThumbEdge), -0.4, 0.95);
-  const thumbRatio = thumbLen / Math.max(0.05, palmLen);
+  // Thumb: independent proxy abduction splay + distal phalanx curl angle
+  const t0 = pts[2].clone().sub(pts[1]);
+  const t1 = pts[3].clone().sub(pts[2]);
+  const t2 = pts[4].clone().sub(pts[3]);
+  const t0Len = t0.length();
+  const t1Len = t1.length();
+  const t2Len = t2.length();
+  const uT0 = t0Len > 1e-5 ? t0.clone().divideScalar(t0Len) : eForward.clone();
+  const uT1 = t1Len > 1e-5 ? t1.clone().divideScalar(t1Len) : uT0.clone();
+  const uT2 = t2Len > 1e-5 ? t2.clone().divideScalar(t2Len) : uT1.clone();
+  const bend1 = Math.acos(clamp(uT0.dot(uT1), -1, 1));
+  const bend2 = Math.acos(clamp(uT1.dot(uT2), -1, 1));
+  const angleThumbCurl = clamp((bend1 / 0.95 + bend2 / 1.15) * 0.5, 0, 1);
+  const rawThumbAbd = Math.atan2(uT0.dot(eThumbEdge), Math.hypot(uT0.dot(eForward), Math.max(0, uT0.dot(ePalmOut))));
   fingers[0] = {
-    curl: clamp(1 - (spreadOut + 0.15) * 0.72 - clamp((thumbRatio - 0.55) * 0.65, 0, 0.45), 0, 1),
-    splay: clamp(spreadOut - 0.35, -0.4, 0.45),
+    curl: angleThumbCurl,
+    splay: clamp((rawThumbAbd - 0.58) / 1.15, -0.35, 0.4),
   };
 
   for (let f = 1; f <= 4; f++) {
@@ -540,21 +563,30 @@ export function extractHandControls(frame: PoseFrame, side: HandSide): HandContr
     const pip = pts[base + 1];
     const dip = pts[base + 2];
     const tip = pts[base + 3];
-    const l0 = pip.distanceTo(mcp);
-    const l1 = dip.distanceTo(pip);
-    const l2 = tip.distanceTo(dip);
-    const segSum = Math.max(palmLen * 0.65, l0 + l1 + l2);
-    const reach = mcp.distanceTo(tip) / segSum;
-    const curl = clamp((0.92 - reach) / 0.66, 0, 1);
-
     const s0 = pip.clone().sub(mcp);
-    const fwd0 = s0.dot(eForward);
-    const palm0 = s0.dot(ePalmOut);
+    const s1 = dip.clone().sub(pip);
+    const s2 = tip.clone().sub(dip);
+    const l0 = s0.length();
+    const l1 = s1.length();
+    const l2 = s2.length();
+    const u0 = l0 > 1e-5 ? s0.clone().divideScalar(l0) : eForward.clone();
+    const u1 = l1 > 1e-5 ? s1.clone().divideScalar(l1) : u0.clone();
+    const u2 = l2 > 1e-5 ? s2.clone().divideScalar(l2) : u1.clone();
+
+    const a1 = Math.acos(clamp(u0.dot(u1), -1, 1));
+    const a2 = Math.acos(clamp(u1.dot(u2), -1, 1));
+    const mcpFwd = u0.dot(eForward);
+    const mcpPalm = u0.dot(ePalmOut);
+    const mcpRad = Math.max(0, Math.atan2(mcpPalm, Math.hypot(mcpFwd, u0.dot(eThumbEdge))));
+    const curl = clamp((mcpRad / 1.45 + a1 / 1.65 + a2 / 1.25) / 3, 0, 1);
+
     const side0 = s0.dot(eThumbEdge);
-    const abd = clamp(Math.atan2(side0, Math.hypot(fwd0, palm0)) - REST_SPLAY[f], -0.35, 0.35);
+    const planeLen = Math.hypot(s0.dot(eForward), s0.dot(ePalmOut));
+    const rawAbd = Math.atan2(side0, Math.max(1e-5, planeLen));
+    const abd = rawAbd - REST_SPLAY[f] * signDir;
     fingers[f] = {
       curl,
-      splay: (side === 'right' ? -1 : 1) * abd,
+      splay: clamp(abd * signDir, -0.35, 0.4),
     };
   }
 
@@ -575,20 +607,18 @@ export function applyHandControls(frame: PoseFrame, side: HandSide, controls: Ha
     setHandArray(next, side, buildDefaultHand(pose[wrIdx], side, 'relaxed'));
   }
   const hand = getHandArray(next, side)!;
-  const { w0, pts, palmLen, eForward, eThumbEdge, ePalmOut } = getPalmBasis(hand, side);
+  const { w0, eForward, eThumbEdge, ePalmOut } = getPalmBasis(hand, side);
   const signDir = side === 'right' ? -1 : 1;
 
-  // Rebuild clean palm MCP anchors in current orientation so warped/squashed frames heal cleanly
-  const targetPalm = clamp(0.095 * controls.scale, 0.06, 0.145);
-  const palmFactor = targetPalm / Math.max(0.05, palmLen);
-  const palmScaled = targetPalm;
+  const palmScaled = clamp(0.095 * controls.scale, 0.06, 0.145);
 
+  // Invariant MCP anchors aligned orthogonally so getPalmBasis stays rock-solid across unlimited edits
   const mcpOffsets: Array<[number, number, number]> = [
-    [0.24, 0.34, 0.04],   // 1: Thumb CMC
-    [0.98, 0.25, 0.0],    // 5: Index MCP
-    [1.0, 0.02, 0.0],     // 9: Middle MCP
-    [0.95, -0.19, 0.0],   // 13: Ring MCP
-    [0.86, -0.38, 0.015], // 17: Pinky MCP
+    [0.24, 0.34, 0.03],   // 1: Thumb CMC
+    [0.96, 0.25, 0.0],    // 5: Index MCP
+    [1.0, 0.0, 0.0],      // 9: Middle MCP (defines exact eForward!)
+    [0.96, -0.19, 0.0],   // 13: Ring MCP
+    [0.96, -0.36, 0.01],  // 17: Pinky MCP (pts[5]-pts[17] purely along eThumbEdge!)
   ];
 
   const writeBack = (idx: number, pLocal: THREE.Vector3) => {
@@ -599,86 +629,95 @@ export function applyHandControls(frame: PoseFrame, side: HandSide, controls: Ha
     };
   };
 
-  // Preserve slight wrist origin
   hand[0] = cloneLandmark(w0);
 
-  // Thumb (landmarks 1..4)
+  // Thumb (landmarks 1..4) — independent splay angle vs sequential phalanx flexion angles
   const thC = controls.fingers[0];
+  const thCurl = clamp(thC.curl, 0, 1);
+  const thSplay = clamp(thC.splay, -0.35, 0.4);
   const cmc = new THREE.Vector3()
     .addScaledVector(eForward, mcpOffsets[0][0] * palmScaled)
     .addScaledVector(eThumbEdge, mcpOffsets[0][1] * palmScaled)
     .addScaledVector(ePalmOut, mcpOffsets[0][2] * palmScaled);
   writeBack(1, cmc);
 
-  const spreadOut = clamp((1 - thC.curl * 1.15) * 0.78 + thC.splay * 0.9, -0.25, 0.92);
-  const thumbFwd = clamp(0.68 - thC.curl * 0.18, 0.2, 0.9);
-  const thumbPalm = clamp(0.18 + thC.curl * 0.58, 0.04, 0.85);
-  const uTh1 = new THREE.Vector3()
-    .addScaledVector(eForward, thumbFwd)
-    .addScaledVector(eThumbEdge, spreadOut)
-    .addScaledVector(ePalmOut, thumbPalm * 0.65)
-    .normalize();
-  const uTh2 = uTh1
+  const thAbd = clamp(0.58 + thSplay * 1.15, 0.08, 1.35);
+  const thPlaneDir = eForward
     .clone()
-    .addScaledVector(ePalmOut, thC.curl * 0.65)
-    .addScaledVector(eThumbEdge, -thC.curl * 0.48)
+    .multiplyScalar(Math.cos(thAbd))
+    .addScaledVector(eThumbEdge, Math.sin(thAbd))
     .normalize();
-  const uTh3 = uTh2
+  const thOppo = thCurl * 0.48;
+  const thDir1 = thPlaneDir
     .clone()
-    .addScaledVector(ePalmOut, thC.curl * 0.55)
-    .addScaledVector(eThumbEdge, -thC.curl * 0.4)
+    .multiplyScalar(Math.cos(thOppo))
+    .addScaledVector(ePalmOut, Math.sin(thOppo))
+    .normalize();
+
+  // Bend in (thPlaneDir -> palmward opposition plane) so joint angles stay exact 0.95 & 1.15 rad * curl
+  const thBendAxis = new THREE.Vector3().crossVectors(thDir1, ePalmOut);
+  const thInward = (thBendAxis.lengthSq() > 1e-6 ? thBendAxis.normalize() : eThumbEdge.clone().negate());
+  const thFlexNormal = new THREE.Vector3().crossVectors(thInward, thDir1).normalize();
+  if (thFlexNormal.dot(ePalmOut) < 0) thFlexNormal.negate();
+
+  const thDir2 = thDir1
+    .clone()
+    .multiplyScalar(Math.cos(thCurl * 0.95))
+    .addScaledVector(thFlexNormal, Math.sin(thCurl * 0.95))
+    .normalize();
+  const thDir3 = thDir1
+    .clone()
+    .multiplyScalar(Math.cos(thCurl * (0.95 + 1.15)))
+    .addScaledVector(thFlexNormal, Math.sin(thCurl * (0.95 + 1.15)))
     .normalize();
 
   const thSegs = [0.27 * palmScaled, 0.24 * palmScaled, 0.21 * palmScaled];
-  const p2 = cmc.clone().addScaledVector(uTh1, thSegs[0]);
-  const p3 = p2.clone().addScaledVector(uTh2, thSegs[1]);
-  const p4 = p3.clone().addScaledVector(uTh3, thSegs[2]);
+  const p2 = cmc.clone().addScaledVector(thDir1, thSegs[0]);
+  const p3 = p2.clone().addScaledVector(thDir2, thSegs[1]);
+  const p4 = p3.clone().addScaledVector(thDir3, thSegs[2]);
   writeBack(2, p2);
   writeBack(3, p3);
   writeBack(4, p4);
 
   // Fingers 1..4 (Index..Pinky)
   const fingerRatios = [
-    [0.36, 0.24, 0.19], // Index
-    [0.40, 0.26, 0.20], // Middle
-    [0.37, 0.24, 0.19], // Ring
-    [0.29, 0.20, 0.16], // Pinky
+    [0.36, 0.24, 0.19],
+    [0.40, 0.26, 0.20],
+    [0.37, 0.24, 0.19],
+    [0.29, 0.20, 0.16],
   ];
 
   for (let f = 1; f <= 4; f++) {
     const baseIdx = f * 4 + 1;
     const param = controls.fingers[f];
     const curl = clamp(param.curl, 0, 1);
-    const splay = clamp(param.splay, -0.35, 0.35);
+    const splay = clamp(param.splay, -0.35, 0.4);
 
-    // Anchor MCP on palm proportionally
     const mcp = new THREE.Vector3()
       .addScaledVector(eForward, mcpOffsets[f][0] * palmScaled)
       .addScaledVector(eThumbEdge, mcpOffsets[f][1] * palmScaled)
       .addScaledVector(ePalmOut, mcpOffsets[f][2] * palmScaled);
-    // Gentle retention if already valid and just adjusting scale
-    if (pts[baseIdx].lengthSq() > 1e-6 && Math.abs(palmFactor - 1) < 0.01) {
-      mcp.copy(pts[baseIdx]);
-    }
     writeBack(baseIdx, mcp);
 
-    const sideRad = REST_SPLAY[f] + splay * signDir;
-    const baseDir = eForward
-      .clone()
-      .addScaledVector(eThumbEdge, Math.tan(sideRad))
-      .normalize();
+    const sideRad = (REST_SPLAY[f] + splay) * signDir;
+    const baseFwd = eForward.clone().multiplyScalar(Math.cos(sideRad));
+    const sideComp = Math.sin(sideRad);
 
-    // Rotate each phalanx sequentially in the finger flexion plane (baseDir -> ePalmOut)
     const theta1 = curl * 1.45;
     const theta2 = theta1 + curl * 1.65;
     const theta3 = theta2 + curl * 1.25;
 
-    const dirAt = (angle: number) =>
-      baseDir
+    const dirAt = (angle: number) => {
+      // Splay stays constant along eThumbEdge while flexion pivots smoothly from baseFwd into ePalmOut
+      const flexMag = Math.cos(sideRad);
+      return eForward
         .clone()
-        .multiplyScalar(Math.cos(angle))
-        .addScaledVector(ePalmOut, Math.sin(angle))
+        .multiplyScalar(Math.cos(angle) * flexMag)
+        .addScaledVector(ePalmOut, Math.sin(angle) * flexMag)
+        .addScaledVector(eThumbEdge, sideComp)
         .normalize();
+    };
+    void baseFwd;
 
     const segs = fingerRatios[f - 1];
     const pip = mcp.clone().addScaledVector(dirAt(theta1), segs[0] * palmScaled);
@@ -691,6 +730,164 @@ export function applyHandControls(frame: PoseFrame, side: HandSide, controls: Ha
   }
 
   return next;
+}
+
+/** Rotates hand smoothly in its own biomechanical palm frame (roll around wrist-mid, tilt/flex, yaw). */
+export function rollHandLocal(frame: PoseFrame, side: HandSide, dRoll: number, dTilt: number, dYaw: number): PoseFrame {
+  const next = cloneFrame(frame);
+  const pose = ensureFramePose(next);
+  const wrIdx = side === 'left' ? 15 : 16;
+  if (!isHandDetected(getHandArray(next, side))) {
+    setHandArray(next, side, buildDefaultHand(pose[wrIdx], side, 'relaxed'));
+  }
+  const hand = getHandArray(next, side)!;
+  const { w0, eForward, eThumbEdge, ePalmOut } = getPalmBasis(hand, side);
+
+  const q = new THREE.Quaternion();
+  if (Math.abs(dRoll) > 1e-5) q.multiply(new THREE.Quaternion().setFromAxisAngle(eForward, dRoll));
+  if (Math.abs(dTilt) > 1e-5) q.multiply(new THREE.Quaternion().setFromAxisAngle(eThumbEdge, dTilt));
+  if (Math.abs(dYaw) > 1e-5) q.multiply(new THREE.Quaternion().setFromAxisAngle(ePalmOut, dYaw));
+
+  for (let i = 1; i < hand.length; i++) {
+    const v = new THREE.Vector3(
+      (hand[i].x - w0.x) * MP_VIDEO_ASPECT,
+      -(hand[i].y - w0.y),
+      -((hand[i].z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+    ).applyQuaternion(q);
+    hand[i].x = w0.x + v.x / MP_VIDEO_ASPECT;
+    hand[i].y = w0.y - v.y;
+    hand[i].z = (w0.z ?? 0) - v.z / MP_VIDEO_ASPECT;
+  }
+  return next;
+}
+
+/** Copies hand finger shape cleanly onto every frame in [startIdx..endIdx], keeping each frame's palm orientation. */
+export function copyHandShapeToRange(
+  frames: PoseFrame[],
+  startIdx: number,
+  endIdx: number,
+  sourceFrame: PoseFrame,
+  side: HandSide,
+): PoseFrame[] {
+  const s = clamp(Math.min(startIdx, endIdx), 0, Math.max(0, frames.length - 1));
+  const e = clamp(Math.max(startIdx, endIdx), 0, Math.max(0, frames.length - 1));
+  const controls = extractHandControls(sourceFrame, side);
+  const out = cloneFrames(frames);
+  for (let i = s; i <= e; i++) {
+    out[i] = applyHandControls(out[i], side, controls);
+  }
+  return out;
+}
+
+/** Applies arbitrary frame edits across This Frame, Proportional Feather (±radius), Range A–B, or All Frames. */
+export type FrameEditScope = 'single' | 'feather' | 'range' | 'all';
+
+export function computeScopeWeights(
+  total: number,
+  centerIdx: number,
+  scope: FrameEditScope,
+  rangeA: number,
+  rangeB: number,
+  featherRadius = 6,
+): number[] {
+  const weights = new Array<number>(total).fill(0);
+  if (total === 0) return weights;
+  if (scope === 'single') {
+    if (centerIdx >= 0 && centerIdx < total) weights[centerIdx] = 1;
+    return weights;
+  }
+  if (scope === 'all') {
+    return weights.fill(1);
+  }
+  if (scope === 'range') {
+    const lo = clamp(Math.min(rangeA, rangeB), 0, total - 1);
+    const hi = clamp(Math.max(rangeA, rangeB), 0, total - 1);
+    for (let i = lo; i <= hi; i++) weights[i] = 1;
+    return weights;
+  }
+  // Proportional feather editing (Blender Graph Editor O falloff)
+  const r = Math.max(1, featherRadius);
+  for (let i = 0; i < total; i++) {
+    const d = Math.abs(i - centerIdx);
+    if (d <= r) {
+      weights[i] = 0.5 * (1 + Math.cos((Math.PI * d) / (r + 0.5)));
+    }
+  }
+  weights[centerIdx] = 1;
+  return weights;
+}
+
+/** Propagates delta difference between `baseFrame` and `editedFrame` cleanly onto `baselineFrames` according to weights. */
+export function applyWeightedDeltaToSequence(
+  baselineFrames: PoseFrame[],
+  baseFrame: PoseFrame,
+  editedFrame: PoseFrame,
+  weights: number[],
+): PoseFrame[] {
+  const blendListDelta = (
+    target: PoseLandmark[] | undefined,
+    from: PoseLandmark[] | undefined,
+    to: PoseLandmark[] | undefined,
+    w: number,
+  ): PoseLandmark[] | undefined => {
+    if (!to) return target?.map(cloneLandmark);
+    if (!from || from.length !== to.length || !target || target.length !== to.length) {
+      return w >= 0.99 ? to.map(cloneLandmark) : target?.map(cloneLandmark) || to.map(cloneLandmark);
+    }
+    return target.map((pt, i) => ({
+      x: pt.x + (to[i].x - from[i].x) * w,
+      y: pt.y + (to[i].y - from[i].y) * w,
+      z: (pt.z ?? 0) + ((to[i].z ?? 0) - (from[i].z ?? 0)) * w,
+      visibility: to[i].visibility !== undefined ? to[i].visibility : pt.visibility,
+    }));
+  };
+
+  return baselineFrames.map((orig, idx) => {
+    const w = weights[idx] ?? 0;
+    if (w <= 1e-4) return cloneFrame(orig);
+    if (w >= 0.9999 && idx === baselineFrames.indexOf(orig)) {
+      // Exact direct substitution for primary frame when weight == 1 avoids drift
+    }
+    return {
+      pose: blendListDelta(orig.pose, baseFrame.pose, editedFrame.pose, w),
+      left_hand: blendListDelta(orig.left_hand, baseFrame.left_hand, editedFrame.left_hand, w),
+      right_hand: blendListDelta(orig.right_hand, baseFrame.right_hand, editedFrame.right_hand, w),
+      face: blendListDelta(orig.face, baseFrame.face, editedFrame.face, w),
+    };
+  });
+}
+
+/** Tweens every span between all marked keyframes cleanly (Roblox/Blender pose-to-pose action bake). */
+export function tweenAllMarkedKeyframes(
+  frames: PoseFrame[],
+  markedIndices: number[],
+  easing: 'linear' | 'easeInOut' = 'easeInOut',
+): PoseFrame[] {
+  const sorted = Array.from(new Set(markedIndices.filter((i) => i >= 0 && i < frames.length))).sort((a, b) => a - b);
+  if (sorted.length < 2) return cloneFrames(frames);
+  let out = cloneFrames(frames);
+  for (let k = 0; k < sorted.length - 1; k++) {
+    out = interpolateRange(out, sorted[k], sorted[k + 1], easing);
+  }
+  return out;
+}
+
+export function reverseSequence(frames: PoseFrame[]): PoseFrame[] {
+  return cloneFrames(frames).reverse();
+}
+
+export function blendRestEnds(frames: PoseFrame[], blendCount = 6): PoseFrame[] {
+  if (frames.length < blendCount * 2 + 2) return cloneFrames(frames);
+  const rest = createNeutralPoseFrame();
+  const out = cloneFrames(frames);
+  for (let i = 0; i < blendCount; i++) {
+    const tIn = i / blendCount;
+    const easeIn = tIn * tIn * (3 - 2 * tIn);
+    out[i] = lerpPoseFrame(rest, out[i], easeIn);
+    const tailIdx = out.length - 1 - i;
+    out[tailIdx] = lerpPoseFrame(rest, out[tailIdx], easeIn);
+  }
+  return out;
 }
 
 const HAND_PRESET_CURVES: Record<HandPresetId, [FingerParam, FingerParam, FingerParam, FingerParam, FingerParam]> = {

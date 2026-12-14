@@ -682,13 +682,41 @@
 }
 
 .studio-stage-bar {
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+.studio-scope-seg button {
+  font-size: 11px;
+  padding: 4px 8px;
+}
+
+.studio-joint-strip {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.studio-mini-pill {
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.studio-mini-pill.is-on {
+  background: var(--green-soft);
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+  color: var(--green-ink);
+  font-weight: 600;
 }
 
 .studio-joint-pills {

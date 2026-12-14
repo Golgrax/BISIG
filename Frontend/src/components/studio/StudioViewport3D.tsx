@@ -22,6 +22,7 @@ export interface StudioViewport3DProps {
   isPlaying: boolean;
   selectedJoint: StudioJointId | null;
   gizmoTool: GizmoTool;
+  gizmoSpace?: 'world' | 'local';
   showRig: boolean;
   autoElbowIk: boolean;
   onSelectJoint: (joint: StudioJointId | null) => void;
@@ -56,6 +57,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   isPlaying,
   selectedJoint,
   gizmoTool,
+  gizmoSpace = 'world',
   showRig,
   autoElbowIk,
   onSelectJoint,
@@ -69,6 +71,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   const isPlayingRef = useRef(isPlaying);
   const selectedJointRef = useRef(selectedJoint);
   const gizmoToolRef = useRef(gizmoTool);
+  const gizmoSpaceRef = useRef(gizmoSpace);
   const showRigRef = useRef(showRig);
   const autoIkRef = useRef(autoElbowIk);
   const callbacksRef = useRef({
@@ -82,6 +85,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   isPlayingRef.current = isPlaying;
   selectedJointRef.current = selectedJoint;
   gizmoToolRef.current = gizmoTool;
+  gizmoSpaceRef.current = gizmoSpace;
   showRigRef.current = showRig;
   autoIkRef.current = autoElbowIk;
   callbacksRef.current = {
@@ -99,10 +103,10 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
     syncGizmoSelection?: () => void;
   }>({});
 
-  // Sync gizmo attachment / mode whenever tool or selection updates
+  // Sync gizmo attachment / mode / space whenever tool, space, or selection updates
   useEffect(() => {
     sceneRefs.current.syncGizmoSelection?.();
-  }, [selectedJoint, gizmoTool, isPlaying]);
+  }, [selectedJoint, gizmoTool, gizmoSpace, isPlaying]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -179,7 +183,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
     scene.add(rigGroup);
 
     const jointHandles = {} as Record<StudioJointId, THREE.Mesh>;
-    const jointGeo = new THREE.SphereGeometry(0.028, 14, 14);
+    const jointGeo = new THREE.SphereGeometry(0.032, 16, 16);
     (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
       const cfg = JOINT_BONE_MAP[jId];
       const mat = new THREE.MeshBasicMaterial({
@@ -218,19 +222,23 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
     const boneObjects: Partial<Record<StudioJointId, THREE.Object3D>> = {};
 
     let isDraggingGizmo = false;
+    let hoveredJoint: StudioJointId | null = null;
     const dragPrevPos = new THREE.Vector3();
     const dragPrevQuat = new THREE.Quaternion();
     const dragPrevScale = new THREE.Vector3(1, 1, 1);
     const workingPos = new THREE.Vector3();
+    const shRefPos = new THREE.Vector3();
 
     const syncGizmoSelection = () => {
       const sel = selectedJointRef.current;
       const tool = gizmoToolRef.current;
+      const space = gizmoSpaceRef.current;
       const playing = isPlayingRef.current;
       const canGizmo = Boolean(sel && tool !== 'select' && !playing && modelRoot);
       if (canGizmo && sel) {
         const proxy = jointHandles[sel];
         if (proxy) {
+          tCtrl.setSpace(space);
           tCtrl.setMode(tool as 'translate' | 'rotate' | 'scale');
           tCtrl.attach(proxy);
           tHelper.visible = true;
@@ -250,6 +258,12 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       const sel = selectedJointRef.current;
       if (dragging && sel && jointHandles[sel]) {
         const proxy = jointHandles[sel];
+        if (boneObjects[sel]) {
+          boneObjects[sel]!.getWorldPosition(workingPos);
+          proxy.position.copy(workingPos);
+        }
+        proxy.scale.set(1, 1, 1);
+        proxy.quaternion.identity();
         dragPrevPos.copy(proxy.position);
         dragPrevQuat.copy(proxy.quaternion);
         dragPrevScale.copy(proxy.scale);
@@ -258,6 +272,10 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
         if (sel && jointHandles[sel]) {
           jointHandles[sel].scale.set(1, 1, 1);
           jointHandles[sel].quaternion.identity();
+          if (boneObjects[sel]) {
+            boneObjects[sel]!.getWorldPosition(workingPos);
+            jointHandles[sel].position.copy(workingPos);
+          }
         }
         callbacksRef.current.onEndStroke?.();
       }
@@ -272,6 +290,25 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       const curFrame = frameRef.current;
 
       if (tool === 'translate') {
+        // Prevent wrist/elbow gizmo from flying beyond arm reach envelope
+        if (sel === 'L_WRIST' || sel === 'R_WRIST' || sel === 'L_ELBOW' || sel === 'R_ELBOW') {
+          const shId: StudioJointId = sel.startsWith('L_') ? 'L_SHOULDER' : 'R_SHOULDER';
+          const shBone = boneObjects[shId];
+          if (shBone) {
+            shBone.getWorldPosition(shRefPos);
+            const offset = proxy.position.clone().sub(shRefPos);
+            const maxR = sel.endsWith('_WRIST') ? 0.60 : 0.34;
+            const len = offset.length();
+            if (len > maxR) {
+              offset.multiplyScalar(maxR / len);
+              proxy.position.copy(shRefPos).add(offset);
+            } else if (len < 0.08 && len > 1e-5) {
+              offset.multiplyScalar(0.08 / len);
+              proxy.position.copy(shRefPos).add(offset);
+            }
+          }
+        }
+
         const deltaWorld = proxy.position.clone().sub(dragPrevPos);
         if (deltaWorld.lengthSq() > 1e-10) {
           const { dx, dy, dz } = avatarToMpDelta(curFrame.pose, deltaWorld.x, deltaWorld.y, deltaWorld.z);
@@ -279,6 +316,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           dragPrevPos.copy(proxy.position);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
+          modelRoot?.updateMatrixWorld(true);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       } else if (tool === 'rotate') {
@@ -289,6 +327,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           dragPrevQuat.copy(proxy.quaternion);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
+          modelRoot?.updateMatrixWorld(true);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       } else if (tool === 'scale') {
@@ -300,38 +339,52 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           dragPrevScale.copy(proxy.scale);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
+          modelRoot?.updateMatrixWorld(true);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       }
     });
 
-    // Click picking for joint handles
+    // Click picking & hover highlighting for joint handles
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downPt = { x: 0, y: 0 };
 
+    const pickJointAt = (clientX: number, clientY: number): StudioJointId | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const handles = Object.values(jointHandles);
+      const hits = raycaster.intersectObjects(handles, false);
+      if (hits.length > 0) {
+        return (hits[0].object.userData?.jointId as StudioJointId | undefined) || null;
+      }
+      return null;
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       downPt = { x: e.clientX, y: e.clientY };
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (isDraggingGizmo || isPlayingRef.current) {
+        hoveredJoint = null;
+        return;
+      }
+      hoveredJoint = pickJointAt(e.clientX, e.clientY);
+      renderer.domElement.style.cursor = hoveredJoint ? 'pointer' : tCtrl.axis ? 'grabbing' : 'grab';
     };
     const onPointerUp = (e: PointerEvent) => {
       if (isDraggingGizmo || tCtrl.axis !== null) return;
       const moved = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
       if (moved > 5) return;
-
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(pointerNdc, camera);
-      const handles = Object.values(jointHandles);
-      const hits = raycaster.intersectObjects(handles, false);
-      if (hits.length > 0) {
-        const jId = hits[0].object.userData?.jointId as StudioJointId | undefined;
-        if (jId) {
-          callbacksRef.current.onSelectJoint(jId);
-        }
+      const jId = pickJointAt(e.clientX, e.clientY);
+      if (jId) {
+        callbacksRef.current.onSelectJoint(jId);
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     sceneRefs.current.cameraControls = {
@@ -427,7 +480,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
       if (retargeter && modelRoot) {
         if (!isDraggingGizmo) {
-          retargeter.applyFrame(frameRef.current, isPlayingRef.current ? 0.58 : 0.92);
+          retargeter.applyFrame(frameRef.current, isPlayingRef.current ? 0.58 : 1.0);
         }
         modelRoot.updateMatrixWorld(true);
 
@@ -449,12 +502,17 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
             }
           }
           const isSelected = sel === jId;
+          const isHovered = hoveredJoint === jId;
           handle.visible = showHandles || isSelected;
           const mat = handle.material as THREE.MeshBasicMaterial;
           if (isSelected) {
-            handle.scale.setScalar(tool === 'scale' && isDraggingGizmo ? handle.scale.x : 1.32);
+            handle.scale.setScalar(tool === 'scale' && isDraggingGizmo ? handle.scale.x : 1.42);
             mat.color.setHex(0xffffff);
             mat.opacity = 1;
+          } else if (isHovered) {
+            handle.scale.setScalar(1.32);
+            mat.color.setHex(0xfde047);
+            mat.opacity = 0.98;
           } else {
             mat.color.setHex(JOINT_BONE_MAP[jId].color);
             mat.opacity = 0.85;
@@ -483,6 +541,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       tCtrl.detach();
       tCtrl.dispose();
