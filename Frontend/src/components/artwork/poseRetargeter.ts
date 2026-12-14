@@ -1392,6 +1392,7 @@ export class Bip01PoseRetargeter {
     this.orientLimb(`Bip01 ${side} Hand`, _basisX, _basisY, blend);
 
     // Distribute cuff twist & radiocarpal bend cushion cleanly across ForeTwist / WristRoll / WristBridge in Forearm space
+    const exactHand = blend >= 0.99;
     const handBind = this.limbs[`Bip01 ${side} Hand`];
     if (handBind) {
       _qRel.copy(handBind.restLocalQuat).invert();
@@ -1404,20 +1405,20 @@ export class Bip01PoseRetargeter {
         const ft = this.foreTwist[side];
         if (ft) {
           _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.36)).multiply(ft.restLocalQuat);
-          ft.bone.quaternion.slerp(_qTarget, blend * 0.88);
+          ft.bone.quaternion.slerp(_qTarget, exactHand ? 1 : blend * 0.88);
           ft.bone.updateMatrixWorld(true);
         }
         const wr = this.wristRoll[side];
         if (wr) {
           _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.68)).multiply(wr.restLocalQuat);
-          wr.bone.quaternion.slerp(_qTarget, blend * 0.9);
+          wr.bone.quaternion.slerp(_qTarget, exactHand ? 1 : blend * 0.9);
           wr.bone.updateMatrixWorld(true);
         }
       }
       const wb = this.wristBridge[side];
       if (wb) {
         _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qRel, 0.48)).multiply(wb.restLocalQuat);
-        wb.bone.quaternion.slerp(_qTarget, blend * 0.9);
+        wb.bone.quaternion.slerp(_qTarget, exactHand ? 1 : blend * 0.9);
         wb.bone.updateMatrixWorld(true);
       }
     }
@@ -1513,7 +1514,7 @@ export class Bip01PoseRetargeter {
       if (!jb) return;
       _euler.set(rx, ry, rz);
       _qTarget.copy(jb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-      jb.bone.quaternion.slerp(_qTarget, blend * rate);
+      jb.bone.quaternion.slerp(_qTarget, exactHand ? 1 : blend * rate);
       jb.bone.updateMatrixWorld(true);
     };
     driveMeta(this.indexMeta[side], signX * fingerCurl[1] * 0.03, 0, fingerCurl[1] * 0.04);
@@ -1558,7 +1559,7 @@ export class Bip01PoseRetargeter {
     const thumbDistFlex = clamp(thumbCompaction * 0.5 + fistWrap * 0.42, 0.04, 0.86);
 
     const q3D = new THREE.Quaternion();
-    const fingerBlend = clamp(blend * 0.68, 0.08, 1);
+    const fingerBlend = exactHand ? 1 : clamp(blend * 0.68, 0.08, 1);
 
     for (const pb of this.phalanges[side]) {
       if (pb.fingerIdx === 0) {
@@ -1587,9 +1588,10 @@ export class Bip01PoseRetargeter {
   }
 
   applyFrame(frame: PoseFrame, blend = 0.45) {
+    const exact = blend >= 0.99;
     const pose = frame.pose;
     if (!pose || pose.length < 17) {
-      this.applyNeutralSuitPose(blend * 0.4);
+      this.applyNeutralSuitPose(exact ? 1 : blend * 0.4);
       return;
     }
 
@@ -1658,7 +1660,7 @@ export class Bip01PoseRetargeter {
       for (const sb of this.spineBinds) {
         _euler.set(yawY * split, tiltZ * split, forwardLean * split);
         _qTarget.copy(sb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-        sb.bone.quaternion.slerp(_qTarget, blend * 0.65);
+        sb.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.65);
         sb.bone.updateMatrixWorld(true);
       }
     }
@@ -1676,7 +1678,7 @@ export class Bip01PoseRetargeter {
           : 0;
       _euler.set(headYaw, headRoll, -headPitch);
       _qTarget.copy(this.headBind.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-      this.headBind.bone.quaternion.slerp(_qTarget, blend * 0.7);
+      this.headBind.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.7);
       this.headBind.bone.updateMatrixWorld(true);
     }
 
@@ -1695,8 +1697,8 @@ export class Bip01PoseRetargeter {
       const detectedHand = isHandDetected(hand);
       if (detectedHand) {
         this.lastValidHand[side] = hand;
-        this.handHoldCounter[side] = 3;
-      } else if (this.handHoldCounter[side] > 0) {
+        this.handHoldCounter[side] = exact ? 0 : 3;
+      } else if (!exact && this.handHoldCounter[side] > 0) {
         this.handHoldCounter[side] -= 1;
       } else {
         this.lastValidHand[side] = null;
@@ -1709,7 +1711,7 @@ export class Bip01PoseRetargeter {
         ((wr.visibility ?? 1) > 0.03 || (el.visibility ?? 1) > 0.15 || Boolean(activeHand));
 
       if (!isTracked || !sh || !el || !wr) {
-        this.relaxArm(side, blend * 0.5);
+        this.relaxArm(side, exact ? 1 : blend * 0.5);
         return;
       }
 
@@ -1742,13 +1744,13 @@ export class Bip01PoseRetargeter {
         `Bip01 ${side} Clavicle`,
         new THREE.Vector3(signX * 0.14, liftY, 0.04).normalize(),
         new THREE.Vector3(0, 0, 1),
-        blend * 0.85,
+        exact ? 1 : blend * 0.85,
       );
       if (clavBind && this.clavicleCap[side]) {
         const cc = this.clavicleCap[side]!;
         _qRel.copy(clavBind.restLocalQuat).invert().multiply(clavBind.bone.quaternion);
         _qTarget.copy(cc.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qRel, 0.42));
-        cc.bone.quaternion.slerp(_qTarget, blend * 0.8);
+        cc.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.8);
         cc.bone.updateMatrixWorld(true);
       }
 
@@ -1821,13 +1823,13 @@ export class Bip01PoseRetargeter {
           const dtJ = this.deltoid[side];
           if (dtJ) {
             _qTarget.copy(dtJ.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.18));
-            dtJ.bone.quaternion.slerp(_qTarget, blend * 0.78);
+            dtJ.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.78);
             dtJ.bone.updateMatrixWorld(true);
           }
           const ut = this.upArmTwist[side];
           if (ut) {
             _qTarget.copy(ut.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.38));
-            ut.bone.quaternion.slerp(_qTarget, blend * 0.8);
+            ut.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.8);
             ut.bone.updateMatrixWorld(true);
           }
         }
@@ -1868,7 +1870,7 @@ export class Bip01PoseRetargeter {
       if (ep && foreBind) {
         _qRel.copy(foreBind.restLocalQuat).invert().multiply(foreBind.bone.quaternion);
         _qTarget.copy(ep.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qRel, -0.22));
-        ep.bone.quaternion.slerp(_qTarget, blend * 0.75);
+        ep.bone.quaternion.slerp(_qTarget, exact ? 1 : blend * 0.75);
         ep.bone.updateMatrixWorld(true);
       }
 
@@ -1889,12 +1891,12 @@ export class Bip01PoseRetargeter {
           this.midKnuckle[side],
           this.ulnarKnuckle[side],
         ]) {
-          if (j) j.bone.quaternion.slerp(j.restLocalQuat, blend * 0.5);
+          if (j) j.bone.quaternion.slerp(j.restLocalQuat, exact ? 1 : blend * 0.5);
         }
         const handBind = this.limbs[`Bip01 ${side} Hand`];
-        if (handBind) handBind.bone.quaternion.slerp(handBind.restLocalQuat, blend * 0.45);
+        if (handBind) handBind.bone.quaternion.slerp(handBind.restLocalQuat, exact ? 1 : blend * 0.45);
         for (const pb of this.phalanges[side]) {
-          pb.bone.quaternion.slerp(pb.restLocalQuat, blend * 0.45);
+          pb.bone.quaternion.slerp(pb.restLocalQuat, exact ? 1 : blend * 0.45);
         }
       }
     };

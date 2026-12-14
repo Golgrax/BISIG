@@ -354,8 +354,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
   }, [selectedFrames, frames.length, safeIdx]);
   const selectedFrameSet = useMemo(() => new Set(validSelectedFrames), [validSelectedFrames]);
 
-  // Edit scope: applies edits to 1 frame, feathered neighbor curve (Proportional O), Selected frames, Range A-B, or All Frames!
-  const [editScope, setEditScope] = useState<FrameEditScope>('feather');
+  // Edit scope: defaults to 'single' (1 Frame) so editing a frame NEVER alters other frames unless user picks Smooth/Selected/Range/All
+  const [editScope, setEditScope] = useState<FrameEditScope>('single');
   const [featherRadius, setFeatherRadius] = useState<number>(6);
 
   // Selected fingers for multi-finger batch editing in Hands tab
@@ -495,6 +495,19 @@ const StudioPage: React.FC<StudioPageProps> = ({
     });
   }, []);
 
+  // Ensure slider/canvas pointer releases anywhere on the window close open strokes cleanly
+  useEffect(() => {
+    const finishAnyStroke = () => {
+      if (strokeRef.current) endStroke();
+    };
+    window.addEventListener('pointerup', finishAnyStroke);
+    window.addEventListener('pointercancel', finishAnyStroke);
+    return () => {
+      window.removeEventListener('pointerup', finishAnyStroke);
+      window.removeEventListener('pointercancel', finishAnyStroke);
+    };
+  }, [endStroke]);
+
   /** Propagates a live edit of `currentFrame` cleanly across the active `editScope`. */
   const handleLiveFrameEdit = useCallback(
     (updatedCurrentFrame: PoseFrame) => {
@@ -519,6 +532,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   /** Atomic multi-frame or single-frame transformation with clean 1-step Undo entry. */
   const applyScopedUpdater = useCallback(
     (label: string, updater: (frame: PoseFrame, weight: number, idx: number) => PoseFrame) => {
+      if (strokeRef.current) endStroke();
       const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames);
       const nextFrames = frames.map((orig, i) => {
         const w = weights[i] ?? 0;
@@ -532,7 +546,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         label,
       });
     },
-    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames],
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames, endStroke],
   );
 
   // Load skeleton for a word or multi-word phrase from VM2
@@ -543,6 +557,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         toast.info('Type a word or pick a preset chip first.');
         return;
       }
+      strokeRef.current = null;
       setLoadingWord(true);
       setIsPlaying(false);
       setActiveReviewEdit(null);
@@ -563,6 +578,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setTweenAnchorB(data.frames.length - 1);
           setSelectedFrames([0]);
           setFrameAnchorIdx(0);
+          setEditScope((prev) => (prev === 'selected' ? 'single' : prev));
           setSourceType('manual');
           setRefVideoUrl(data.url || data.remote_url || `/videos/${encodeURIComponent(clean)}.mp4`);
           const note = data.source === 'phrase_combined' ? ' • full phrase' : data.source === 'video_reextracted' ? ' • refreshed MP4' : '';
@@ -717,6 +733,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         setIsPlaying((p) => !p);
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
+        if (strokeRef.current) endStroke();
         setIsPlaying(false);
         const target = Math.min(Math.max(0, frames.length - 1), safeIdx + 1);
         dispatch({ type: 'SET_FRAME_IDX', idx: target });
@@ -729,9 +746,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
         } else {
           setSelectedFrames([target]);
           setFrameAnchorIdx(target);
+          setEditScope((prev) => (prev === 'selected' ? 'single' : prev));
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
+        if (strokeRef.current) endStroke();
         setIsPlaying(false);
         const target = Math.max(0, safeIdx - 1);
         dispatch({ type: 'SET_FRAME_IDX', idx: target });
@@ -744,6 +763,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         } else {
           setSelectedFrames([target]);
           setFrameAnchorIdx(target);
+          setEditScope((prev) => (prev === 'selected' ? 'single' : prev));
         }
       } else if (e.key.toLowerCase() === 'g') {
         setGizmoTool('translate');
@@ -895,6 +915,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     idx: number,
     mod?: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean },
   ) => {
+    if (strokeRef.current) endStroke();
     setIsPlaying(false);
     const shift = Boolean(mod?.shiftKey);
     const ctrl = Boolean(mod?.ctrlKey || mod?.metaKey);
@@ -933,7 +954,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
         if (safeIdx === idx) {
           dispatch({ type: 'SET_FRAME_IDX', idx: nextSel[nextSel.length - 1] });
         }
-        if (nextSel.length === 1) setFrameAnchorIdx(nextSel[0]);
+        if (nextSel.length === 1) {
+          setFrameAnchorIdx(nextSel[0]);
+          setEditScope((prev) => (prev === 'selected' ? 'single' : prev));
+        }
       } else {
         const nextSel = [...validSelectedFrames, idx].sort((a, b) => a - b);
         setSelectedFrames(nextSel);
@@ -944,9 +968,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
       return;
     }
 
-    // Plain click
+    // Plain click: select only this 1 frame and exit temporary multi-frame 'selected' mode cleanly
     setSelectedFrames([idx]);
     setFrameAnchorIdx(idx);
+    if (editScope === 'selected') setEditScope('single');
     dispatch({ type: 'SET_FRAME_IDX', idx });
   };
 
@@ -2649,10 +2674,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
             value={safeIdx}
             aria-label="Animation timeline scrubber"
             onChange={(e) => {
+              if (strokeRef.current) endStroke();
               setIsPlaying(false);
               const idx = Number(e.target.value);
               setSelectedFrames([idx]);
               setFrameAnchorIdx(idx);
+              if (editScope === 'selected') setEditScope('single');
               dispatch({ type: 'SET_FRAME_IDX', idx });
             }}
             className="studio-scrubber-input"
