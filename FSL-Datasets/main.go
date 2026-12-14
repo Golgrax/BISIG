@@ -57,6 +57,7 @@ func isCompressibleMime(ct string) bool {
 		strings.Contains(ct, "json") ||
 		strings.Contains(ct, "svg") ||
 		strings.Contains(ct, "gltf") ||
+		strings.Contains(ct, "model/") ||
 		strings.Contains(ct, "wasm")
 }
 
@@ -91,6 +92,20 @@ func (g *gzipResponseWriter) Write(data []byte) (int, error) {
 
 func (g *gzipResponseWriter) WriteString(s string) (int, error) {
 	return g.Write([]byte(s))
+}
+
+type writerOnly struct {
+	io.Writer
+}
+
+// ReadFrom routes io.Copy / http.ServeContent reads through Write so sendfile doesn't bypass gzip.
+func (g *gzipResponseWriter) ReadFrom(r io.Reader) (int64, error) {
+	if g.headerSent && !g.active {
+		if rf, ok := g.ResponseWriter.(io.ReaderFrom); ok {
+			return rf.ReadFrom(r)
+		}
+	}
+	return io.Copy(writerOnly{g}, r)
 }
 
 func isStaticCompressiblePath(p string) bool {

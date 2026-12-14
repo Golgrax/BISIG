@@ -793,7 +793,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                         aria-label={`Remove ${token.text}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setTokens(tokens.filter((_, i) => i !== idx));
+                          setTokens((prev) => prev.filter((_, i) => i !== idx));
                         }}
                       >
                         <X size={13} />
