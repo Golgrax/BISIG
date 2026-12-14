@@ -122,11 +122,9 @@ async def get_or_fetch_video(word: str, lang: str = "asl", is_letter: bool = Fal
     base_url = ASL_BASE_URL if lang == "asl" else FSL_BASE_URL
     
     client = _get_http_client()
-    # For FSL, if the base word doesn't exist, try Variant A, then Variant B
+    # For FSL, try exact filename first (Go gateway already resolves root variants), then explicit variants
     filenames_to_try = [filename]
     if lang == "fsl" and not is_letter:
-        # Also try without extension for the smart API
-        filenames_to_try.append(f"{word}")
         filenames_to_try.append(f"{word} (Variant A).mp4")
         filenames_to_try.append(f"{word} (Variant B).mp4")
 
@@ -346,11 +344,8 @@ async def get_word_skeleton(word: str, lang: str = "asl", mode: str = "mixed"):
     return all_frames
 
 async def process_text(text: str, lang: str = "asl", mode: str = "mixed", include_skeleton: bool = False, include_skeleton_video: bool = False):
-    clean_text = re.sub(r'[^a-zA-Z0-9\s]', ' ', text)
-    words = clean_text.split()
-    
     other_lang = "fsl" if lang == "asl" else "asl"
-    
+
     async def process_item(word_or_char, current_lang, is_letter=False):
         video = await get_or_fetch_video(word_or_char, lang=current_lang, is_letter=is_letter)
         if not video:
@@ -361,35 +356,46 @@ async def process_text(text: str, lang: str = "asl", mode: str = "mixed", includ
             video["skeleton_video"] = await get_skeleton_video_for_word(video)
         return video
 
-    results = []
-    
-    # Try the whole phrase first if there are multiple words (common for signs like "thank you")
-    if len(words) > 1:
-        phrase = " ".join(words).lower()
-        res = await process_item(phrase, lang)
-        
-        # If not found and mode is mixed, try other language
+    async def lookup_with_mode(phrase_or_word: str):
+        res = await process_item(phrase_or_word, lang)
         if not res and mode == "mixed":
-            res = await process_item(phrase, other_lang)
-            
-        if res:
-            return [res]
+            res = await process_item(phrase_or_word, other_lang)
+        return res
 
-    # If no whole phrase found, process word by word
-    for word in words:
-        # 1. Try preferred language
-        res = await process_item(word, lang)
-        
-        # 2. If not found and mode is mixed, try other language
-        if not res and mode == "mixed":
-            res = await process_item(word, other_lang)
-            
-        if res:
-            results.append(res)
-        else:
-            # 3. Fallback to letters in preferred language
-            char_tasks = [process_item(char, lang, is_letter=True) for char in word if char.isalnum()]
-            char_results = await asyncio.gather(*char_tasks)
-            results.extend([r for r in char_results if r])
-    
+    results = []
+    # Respect punctuation/quotes boundaries ("good morning", "thank you") while supporting space-separated phrases
+    clauses = [c.strip() for c in re.split(r'[,.;:!?\n"\']+', text) if c.strip()]
+    if not clauses:
+        clauses = [text]
+
+    for clause in clauses:
+        clean_clause = re.sub(r'[^a-zA-Z0-9\s]', ' ', clause)
+        words = clean_clause.split()
+        idx = 0
+        while idx < len(words):
+            matched = None
+            max_n = min(5, len(words) - idx)
+            # Greedy longest N-gram match (e.g. "good morning" + "thank you" inside longer phrases)
+            for n in range(max_n, 1, -1):
+                phrase = " ".join(words[idx : idx + n]).lower()
+                res = await lookup_with_mode(phrase)
+                if res:
+                    results.append(res)
+                    idx += n
+                    matched = res
+                    break
+
+            if matched:
+                continue
+
+            word = words[idx]
+            res = await lookup_with_mode(word)
+            if res:
+                results.append(res)
+            else:
+                char_tasks = [process_item(char, lang, is_letter=True) for char in word if char.isalnum()]
+                char_results = await asyncio.gather(*char_tasks)
+                results.extend([r for r in char_results if r])
+            idx += 1
+
     return results

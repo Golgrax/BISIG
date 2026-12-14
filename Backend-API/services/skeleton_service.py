@@ -69,30 +69,57 @@ FACE_CONTOURS = [
     (168, 6), (6, 197), (197, 195), (195, 5)
 ]
 
+def _is_valid_hand(hand):
+    if not hand or len(hand) < 21:
+        return False
+    wrist, mid = hand[0], hand[9]
+    dx, dy = mid["x"] - wrist["x"], mid["y"] - wrist["y"]
+    if (dx * dx + dy * dy) ** 0.5 <= 0.012:
+        return False
+    t, p = hand[4], hand[20]
+    return abs(t["x"] - p["x"]) > 0.002 or abs(t["y"] - p["y"]) > 0.002
+
+
+def _anchor_hand_to_wrist(hand, wrist):
+    if not _is_valid_hand(hand) or not wrist:
+        return None
+    dx = wrist["x"] - hand[0]["x"]
+    dy = wrist["y"] - hand[0]["y"]
+    dz = wrist.get("z", 0) - hand[0].get("z", 0)
+    return [
+        {"x": pt["x"] + dx, "y": pt["y"] + dy, "z": pt.get("z", 0) + dz}
+        for pt in hand
+    ]
+
+
 def interpolate_frames(frame_a, frame_b, num_frames=15):
     """
     Creates num_frames interpolated frames between frame_a and frame_b.
-    Now includes face interpolation and wrist-anchoring for hands.
+    Translates valid hand geometry onto the opposite wrist when one side is occluded
+    instead of synthesizing degenerate zero-area wrist points.
     """
     interpolated = []
     LEFT_WRIST, RIGHT_WRIST = 15, 16
     for i in range(1, num_frames + 1):
         alpha = i / (num_frames + 1)
         new_frame = {"pose": None, "left_hand": None, "right_hand": None, "face": None}
-        
+
         for key in ["pose", "left_hand", "right_hand", "face"]:
             lms_a = frame_a.get(key)
             lms_b = frame_b.get(key)
-            
-            # Anchor missing hands to wrists
+
             if key in ["left_hand", "right_hand"]:
                 wrist_idx = LEFT_WRIST if key == "left_hand" else RIGHT_WRIST
-                if not lms_a and lms_b and frame_a.get("pose"):
-                    wrist = frame_a["pose"][wrist_idx]
-                    lms_a = [{"x": wrist["x"], "y": wrist["y"], "z": wrist["z"]} for _ in range(21)]
-                elif not lms_b and lms_a and frame_b.get("pose"):
-                    wrist = frame_b["pose"][wrist_idx]
-                    lms_b = [{"x": wrist["x"], "y": wrist["y"], "z": wrist["z"]} for _ in range(21)]
+                valid_a = lms_a if _is_valid_hand(lms_a) else None
+                valid_b = lms_b if _is_valid_hand(lms_b) else None
+                if not valid_a and valid_b and frame_a.get("pose"):
+                    lms_a = _anchor_hand_to_wrist(valid_b, frame_a["pose"][wrist_idx])
+                    lms_b = valid_b
+                elif not valid_b and valid_a and frame_b.get("pose"):
+                    lms_a = valid_a
+                    lms_b = _anchor_hand_to_wrist(valid_a, frame_b["pose"][wrist_idx])
+                else:
+                    lms_a, lms_b = valid_a, valid_b
 
             if lms_a and lms_b and len(lms_a) == len(lms_b):
                 new_lms = []
@@ -100,7 +127,7 @@ def interpolate_frames(frame_a, frame_b, num_frames=15):
                     interp_lm = {
                         "x": la["x"] * (1 - alpha) + lb["x"] * alpha,
                         "y": la["y"] * (1 - alpha) + lb["y"] * alpha,
-                        "z": la["z"] * (1 - alpha) + lb["z"] * alpha
+                        "z": la.get("z", 0) * (1 - alpha) + lb.get("z", 0) * alpha
                     }
                     if "visibility" in la and "visibility" in lb:
                         interp_lm["visibility"] = la["visibility"] * (1 - alpha) + lb["visibility"] * alpha
@@ -265,29 +292,33 @@ def GET_NEUTRAL_POSE():
 
 def stabilize_skeleton(frames):
     """
-    Ensures body parts don't disappear mid-animation.
-    If a hand is missing, it anchors it to the wrist to prevent flickering.
+    Removes degenerate collapsed hands, bridges short hand dropouts rigidly to the
+    detected wrist, and carries face landmarks cleanly across single-frame drops.
     """
-    if not frames: return frames
-    
+    if not frames:
+        return frames
+
     LEFT_WRIST, RIGHT_WRIST = 15, 16
-    
-    for i in range(len(frames)):
-        frame = frames[i]
-        
-        # Stabilize Hands: If hand is null but pose exists, anchor to wrist
-        if frame.get("pose"):
-            p = frame["pose"]
-            for key, wrist_idx in [("left_hand", LEFT_WRIST), ("right_hand", RIGHT_WRIST)]:
-                if not frame.get(key):
-                    wrist = p[wrist_idx]
-                    # Create a "collapsed" hand at the wrist position
-                    frame[key] = [{"x": wrist["x"], "y": wrist["y"], "z": wrist.get("z", 0)} for _ in range(21)]
-        
-        # Stabilize Face: If face is null, try to keep previous face
-        if not frame.get("face") and i > 0 and frames[i-1].get("face"):
-            frame["face"] = frames[i-1]["face"]
-            
+
+    for key, wrist_idx in [("left_hand", LEFT_WRIST), ("right_hand", RIGHT_WRIST)]:
+        last_valid_idx = -1
+        for i, frame in enumerate(frames):
+            hand = frame.get(key)
+            if _is_valid_hand(hand):
+                if last_valid_idx != -1 and 1 < i - last_valid_idx <= 6:
+                    prev_hand = frames[last_valid_idx][key]
+                    for k in range(last_valid_idx + 1, i):
+                        pose_k = frames[k].get("pose")
+                        if pose_k:
+                            frames[k][key] = _anchor_hand_to_wrist(prev_hand, pose_k[wrist_idx])
+                last_valid_idx = i
+            elif hand is not None:
+                frame[key] = None
+
+    for i in range(1, len(frames)):
+        if not frames[i].get("face") and frames[i - 1].get("face"):
+            frames[i]["face"] = frames[i - 1]["face"]
+
     return frames
 
 def save_skeleton_data(data, output_path):

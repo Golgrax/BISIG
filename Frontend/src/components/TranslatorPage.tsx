@@ -64,6 +64,32 @@ function resolveResultMedia(item: any): { primaryUrl: string; fallbackUrl: strin
   return { primaryUrl, fallbackUrl };
 }
 
+const isValidHand = (hand: any): hand is any[] => {
+  if (!Array.isArray(hand) || hand.length < 21) return false;
+  const wrist = hand[0];
+  const mid = hand[9];
+  if (!wrist || !mid) return false;
+  if (Math.hypot(mid.x - wrist.x, mid.y - wrist.y) <= 0.012) return false;
+  const thumb = hand[4];
+  const pinky = hand[20];
+  return (
+    Boolean(thumb && pinky) &&
+    (Math.abs(thumb.x - pinky.x) > 0.002 || Math.abs(thumb.y - pinky.y) > 0.002)
+  );
+};
+
+const anchorHandToWrist = (hand: any, wrist: any) => {
+  if (!isValidHand(hand) || !wrist) return null;
+  const dx = wrist.x - hand[0].x;
+  const dy = wrist.y - hand[0].y;
+  const dz = (wrist.z || 0) - (hand[0].z || 0);
+  return hand.map((pt: any) => ({
+    x: pt.x + dx,
+    y: pt.y + dy,
+    z: (pt.z || 0) + dz,
+  }));
+};
+
 const interpolateFrames = (frameA: any, frameB: any, count = 15) => {
   const interpolated: any[] = [];
   const LEFT_WRIST = 15;
@@ -76,16 +102,17 @@ const interpolateFrames = (frameA: any, frameB: any, count = 15) => {
       let lmsB = frameB[key];
       if (key === "left_hand" || key === "right_hand") {
         const wristIdx = key === "left_hand" ? LEFT_WRIST : RIGHT_WRIST;
-        if (!lmsA && lmsB && frameA.pose) {
-          const w = frameA.pose[wristIdx];
-          lmsA = Array(21)
-            .fill(null)
-            .map(() => ({ x: w.x, y: w.y, z: w.z || 0 }));
-        } else if (!lmsB && lmsA && frameB.pose) {
-          const w = frameB.pose[wristIdx];
-          lmsB = Array(21)
-            .fill(null)
-            .map(() => ({ x: w.x, y: w.y, z: w.z || 0 }));
+        const validA = isValidHand(lmsA) ? lmsA : null;
+        const validB = isValidHand(lmsB) ? lmsB : null;
+        if (!validA && validB && frameA.pose?.[wristIdx]) {
+          lmsA = anchorHandToWrist(validB, frameA.pose[wristIdx]);
+          lmsB = validB;
+        } else if (!validB && validA && frameB.pose?.[wristIdx]) {
+          lmsA = validA;
+          lmsB = anchorHandToWrist(validA, frameB.pose[wristIdx]);
+        } else {
+          lmsA = validA;
+          lmsB = validB;
         }
       }
       if (lmsA && lmsB && lmsA.length === lmsB.length) {
@@ -157,18 +184,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const refAdvanceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const syncRefToFrame = (frameIdx: number) => {
-    if (refPlaylist.length <= 1) return;
-    const matchIdx = refPlaylist.findIndex(
-      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
-    );
-    if (matchIdx !== -1 && matchIdx !== refIndex) {
-      setRefUseFallback(false);
-      setRefIndex(matchIdx);
-    }
-  };
-
-  return () => {
+    return () => {
       if (refAdvanceTimerRef.current) window.clearTimeout(refAdvanceTimerRef.current);
     };
   }, []);
@@ -725,18 +741,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
         <ol className="tr-steps" aria-label="Translation workflow steps">
           {stepLabels.map((label, idx) => {
             const cls = idx < activeStep ? "is-done" : idx === activeStep ? "is-current" : "";
-            const syncRefToFrame = (frameIdx: number) => {
-    if (refPlaylist.length <= 1) return;
-    const matchIdx = refPlaylist.findIndex(
-      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
-    );
-    if (matchIdx !== -1 && matchIdx !== refIndex) {
-      setRefUseFallback(false);
-      setRefIndex(matchIdx);
-    }
-  };
-
-  return (
+            return (
               <React.Fragment key={label}>
                 {idx > 0 && <span className="tr-step__sep" aria-hidden="true" />}
                 <li className={`tr-step ${cls}`}>
@@ -1046,18 +1051,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       step();
                     }
                   };
-                  const syncRefToFrame = (frameIdx: number) => {
-    if (refPlaylist.length <= 1) return;
-    const matchIdx = refPlaylist.findIndex(
-      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
-    );
-    if (matchIdx !== -1 && matchIdx !== refIndex) {
-      setRefUseFallback(false);
-      setRefIndex(matchIdx);
-    }
-  };
-
-  return (
+                  return (
                     <div className="tr-ref-pip">
                       <div className="tr-ref-pip__bar" style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
                         <span>Reference</span>

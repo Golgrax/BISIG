@@ -90,9 +90,12 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 
 export function isHandDetected(hand?: PoseLandmark[]): hand is PoseLandmark[] {
   if (!hand || hand.length < 21) return false;
+  const wrist = hand[0];
+  const midMcp = hand[9];
   const thumbTip = hand[4];
   const pinkyTip = hand[20];
-  if (!thumbTip || !pinkyTip) return false;
+  if (!wrist || !midMcp || !thumbTip || !pinkyTip) return false;
+  if (Math.hypot(midMcp.x - wrist.x, midMcp.y - wrist.y) <= 0.012) return false;
   return Math.abs(thumbTip.x - pinkyTip.x) > 0.002 || Math.abs(thumbTip.y - pinkyTip.y) > 0.002;
 }
 
