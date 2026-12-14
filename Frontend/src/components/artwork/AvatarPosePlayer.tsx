@@ -391,8 +391,8 @@ const AvatarPosePlayer: React.FC<AvatarPosePlayerProps> = ({
       if (!visible || document.hidden || !renderer) return;
       const dt = Math.min(clock.getDelta(), 0.05);
       const isStatic = reduceMotion();
-      // Smoothed sequences use high-responsiveness tracking so crisp finger & face strokes never lag
-      const dtBlend = isStatic ? 1 : 1 - Math.exp(-44 * dt);
+      // Smooth responsiveness (prevents 1-frame MediaPipe jitter while preserving crisp sign strokes)
+      const dtBlend = isStatic ? 1 : 1 - Math.exp(-24 * dt);
 
       const curMode = modeRef.current;
       const extFrame =

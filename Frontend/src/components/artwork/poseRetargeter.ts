@@ -195,15 +195,48 @@ export function smoothPoseSequence(rawFrames: PoseFrame[]): PoseFrame[] {
   }));
 
   (['left_hand', 'right_hand'] as const).forEach((key) => {
+    // Drop isolated 1-2 frame motion-blurred waist islands surrounded by >= 3 null frames on each side
+    for (let i = 0; i < n; i++) {
+      if (!isHandDetected(bridged[i][key])) continue;
+      let runEnd = i;
+      while (runEnd + 1 < n && isHandDetected(bridged[runEnd + 1][key])) runEnd++;
+      const runLen = runEnd - i + 1;
+      const prevNull =
+        (i === 0 || !isHandDetected(bridged[i - 1][key])) &&
+        (i <= 1 || !isHandDetected(bridged[i - 2][key])) &&
+        (i <= 2 || !isHandDetected(bridged[i - 3][key]));
+      const nextNull =
+        (runEnd >= n - 1 || !isHandDetected(bridged[runEnd + 1][key])) &&
+        (runEnd >= n - 2 || !isHandDetected(bridged[runEnd + 2][key])) &&
+        (runEnd >= n - 3 || !isHandDetected(bridged[runEnd + 3][key]));
+      if (runLen <= 2 && prevNull && nextNull) {
+        for (let k = i; k <= runEnd; k++) bridged[k][key] = undefined;
+      }
+      i = runEnd;
+    }
+
+    // Only bridge brief <= 4 frame dropouts when palm direction remained aligned (avoid 180deg flip interpolation)
     let lastValidIdx = -1;
     for (let i = 0; i < n; i++) {
       if (isHandDetected(bridged[i][key])) {
-        if (lastValidIdx !== -1 && i - lastValidIdx > 1 && i - lastValidIdx <= 10) {
+        if (lastValidIdx !== -1 && i - lastValidIdx > 1 && i - lastValidIdx <= 4) {
           const gap = i - lastValidIdx;
           const startHand = bridged[lastValidIdx][key]!;
           const endHand = bridged[i][key]!;
-          for (let k = lastValidIdx + 1; k < i; k++) {
-            bridged[k][key] = lerpLandmarks(startHand, endHand, (k - lastValidIdx) / gap);
+          const sP = new THREE.Vector3(
+            startHand[9].x - startHand[0].x,
+            -(startHand[9].y - startHand[0].y),
+            -(startHand[9].z ?? 0),
+          ).normalize();
+          const eP = new THREE.Vector3(
+            endHand[9].x - endHand[0].x,
+            -(endHand[9].y - endHand[0].y),
+            -(endHand[9].z ?? 0),
+          ).normalize();
+          if (sP.dot(eP) > 0.45) {
+            for (let k = lastValidIdx + 1; k < i; k++) {
+              bridged[k][key] = lerpLandmarks(startHand, endHand, (k - lastValidIdx) / gap);
+            }
           }
         }
         lastValidIdx = i;
@@ -212,26 +245,29 @@ export function smoothPoseSequence(rawFrames: PoseFrame[]): PoseFrame[] {
   });
 
   const w3 = [0.22, 0.56, 0.22];
-  const w5 = [0.12, 0.22, 0.32, 0.22, 0.12];
+  const w5 = [0.1, 0.22, 0.36, 0.22, 0.1];
 
   const smoothArray = (
     frames: PoseFrame[],
     getter: (f: PoseFrame) => PoseLandmark[] | undefined,
     validator?: (arr: PoseLandmark[] | undefined) => boolean,
     smoothZ5 = false,
+    smoothXY5 = false,
   ) =>
     frames.map((fr, idx) => {
       const centerArr = getter(fr);
       if (!centerArr || (validator && !validator(centerArr))) return centerArr;
+      const xyK = smoothXY5 ? w5 : w3;
+      const xyH = smoothXY5 ? 2 : 1;
       return centerArr.map((lm, lmIdx) => {
         let sx = 0;
         let sy = 0;
         let wx = 0;
-        for (let k = -1; k <= 1; k++) {
+        for (let k = -xyH; k <= xyH; k++) {
           const j = clamp(idx + k, 0, n - 1);
           const nbr = getter(frames[j]);
           if (nbr && (!validator || validator(nbr)) && nbr[lmIdx]) {
-            const w = w3[k + 1];
+            const w = xyK[k + xyH];
             sx += nbr[lmIdx].x * w;
             sy += nbr[lmIdx].y * w;
             wx += w;
@@ -261,9 +297,9 @@ export function smoothPoseSequence(rawFrames: PoseFrame[]): PoseFrame[] {
       });
     });
 
-  const smoothedPoses = smoothArray(bridged, (f) => f.pose, undefined, true);
-  const smoothedLeft = smoothArray(bridged, (f) => f.left_hand, isHandDetected, false);
-  const smoothedRight = smoothArray(bridged, (f) => f.right_hand, isHandDetected, false);
+  const smoothedPoses = smoothArray(bridged, (f) => f.pose, undefined, true, false);
+  const smoothedLeft = smoothArray(bridged, (f) => f.left_hand, isHandDetected, true, true);
+  const smoothedRight = smoothArray(bridged, (f) => f.right_hand, isHandDetected, true, true);
 
   const smoothedFaces = bridged.map((fr, idx) => {
     if (!fr.face || fr.face.length < 468) return fr.face;
@@ -585,7 +621,7 @@ function injectExtraSignBones(model: THREE.Object3D) {
         const tLong = vDelta.copy(vWorld).sub(s.wrPos).dot(palmAxis) / palmLenSq;
         const tAcross = vDelta.copy(vWorld).sub(s.f1Pos).dot(palmAcross) / palmWSq;
 
-        if (tLong >= -0.08 && tLong < 0.22 && vWorld.distanceTo(s.wrPos) < 0.065) {
+        if (tLong >= 0.0 && tLong < 0.22 && vWorld.distanceTo(s.wrPos) < 0.062) {
           const heelFade = 1 - smoothstep(0.04, 0.22, tLong);
           transferVertexWeight(ji, wt, i, s.haIdx, s.wbIdx, heelFade * 0.58);
         } else if (vWorld.distanceTo(s.f0Pos) < 0.048 && tLong > -0.04 && tLong < 0.65) {
@@ -1424,7 +1460,7 @@ export class Bip01PoseRetargeter {
       // Fingertip close to wrist + curled distal segments distinguishes tight fist/tucked fingers from straight pointing
       const tipToWristRatio = tip.distanceTo(pts[0]) / palmLen;
       const wristCompact =
-        smoothstep(1.24, 0.78, tipToWristRatio) * smoothstep(0.88, 0.18, u0.dot(u2));
+        smoothstep(1.18, 0.76, tipToWristRatio) * smoothstep(0.76, 0.14, u0.dot(u2));
 
       const curl = clamp(Math.max(tipCompact, wristCompact), 0, 1);
       fingerCurl[f] = curl;
@@ -1496,56 +1532,43 @@ export class Bip01PoseRetargeter {
       Math.max(0, (fingerMcpFlex[3] + fingerMcpFlex[4]) * 0.5) * 0.22,
     );
 
-    // Measure thumb opposition across palm + drive anatomical Thenar CMC pad
-    const tSeg0 = pts[2].clone().sub(pts[1]);
-    const tSeg1 = pts[3].clone().sub(pts[2]);
-    const tSeg2 = pts[4].clone().sub(pts[3]);
-    const thumbAcrossDot = pts[4].clone().sub(pts[2]).normalize().dot(eThumbEdge);
-    const thumbTipToPinky = pts[4].distanceTo(pts[17]) / palmLen;
-    const isFistThumb =
-      avgFingerCurl > 0.52 && (thumbAcrossDot < -0.1 || thumbTipToPinky < 1.15);
-    const thumbMetaAmt = isFistThumb ? 0.68 : smoothstep(1.3, 0.55, thumbTipToPinky) * 0.45;
-    driveMeta(this.thumbThenar[side], signX * thumbMetaAmt * 0.48, 0, thumbMetaAmt * 0.25);
-    driveMeta(this.thumbMeta[side], signX * thumbMetaAmt * 0.58, 0, thumbMetaAmt * 0.3);
+    // Continuous zero-jitter thumb solver in palm frame (no raw 1.5cm Z vector spins or binary snaps)
+    const thumbVec = pts[4].clone().sub(pts[1]);
+    const thumbLen = Math.max(0.03, thumbVec.length());
+    const uThumb = thumbVec.clone().divideScalar(thumbLen);
+    const tOut = uThumb.dot(eThumbEdge);
+    const tPalm = uThumb.dot(ePalmOut);
 
-    // Precompute clean thumb 1-DOF IP/MCP hinge angles (prevents MediaPipe DIP axial twist)
-    const tu0 = tSeg0.lengthSq() > 1e-6 ? tSeg0.clone().normalize() : eForward.clone();
-    const tu1 = tSeg1.lengthSq() > 1e-6 ? tSeg1.clone().normalize() : tu0.clone();
-    const tu2 = tSeg2.lengthSq() > 1e-6 ? tSeg2.clone().normalize() : tu1.clone();
-    const thumbMcpBend = clamp(Math.acos(clamp(tu0.dot(tu1), -1, 1)), 0, 1.05);
-    const thumbIpBend = clamp(Math.acos(clamp(tu1.dot(tu2), -1, 1)), 0, 1.18);
+    const spreadRatio = clamp(tOut, -0.55, 0.95);
+    const palmPitch = clamp(tPalm, -0.2, 0.9);
+    const fistWrap =
+      smoothstep(0.38, 0.76, avgFingerCurl) * smoothstep(0.65, 0.05, spreadRatio);
+
+    const thumbMetaAmt = fistWrap * 0.65 + smoothstep(0.55, 0.05, spreadRatio) * 0.22;
+    driveMeta(this.thumbThenar[side], signX * thumbMetaAmt * 0.45, 0, thumbMetaAmt * 0.24, 0.58);
+    driveMeta(this.thumbMeta[side], signX * thumbMetaAmt * 0.54, 0, thumbMetaAmt * 0.28, 0.58);
+
+    const thumbCmcYaw = signX * (spreadRatio * 0.36 * (1 - fistWrap) - fistWrap * 0.54);
+    const thumbCmcFlex = clamp(
+      -spreadRatio * 0.48 * (1 - fistWrap) + palmPitch * 0.42 + fistWrap * 0.3,
+      -0.58,
+      0.56,
+    );
+    const thumbCompaction = smoothstep(1.12, 0.62, thumbLen / palmLen);
+    const thumbDistFlex = clamp(thumbCompaction * 0.5 + fistWrap * 0.42, 0.04, 0.86);
 
     const q3D = new THREE.Quaternion();
-    const qFist = new THREE.Quaternion();
-    const thumbStableHint = eThumbEdge
-      .clone()
-      .addScaledVector(eForward, 0.45)
-      .addScaledVector(ePalmOut, 0.35)
-      .normalize();
+    const fingerBlend = clamp(blend * 0.68, 0.08, 1);
 
     for (const pb of this.phalanges[side]) {
       if (pb.fingerIdx === 0) {
         if (pb.jointIdx === 0) {
-          _vSeg.copy(pts[pb.iB]).sub(pts[pb.iA]);
-          if (_vSeg.lengthSq() < 1e-8) continue;
-          _vSeg.normalize();
-          _vHint.copy(thumbStableHint);
-          this.solvePhalanxToFrame(pb, _vSeg, _vHint, q3D);
-          if (isFistThumb) {
-            // Tuck thumb inward across the curled middle/ring knuckles (+Y on R / -Y on L pulls across palm)
-            _euler.set(0, -signX * 0.52, 0.26);
-            qFist.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-            q3D.slerp(qFist, smoothstep(0.48, 0.78, avgFingerCurl) * 0.9);
-          }
+          _euler.set(0, thumbCmcYaw, thumbCmcFlex);
         } else {
-          const meas = pb.jointIdx === 1 ? thumbMcpBend : thumbIpBend;
-          const fistFlex = pb.jointIdx === 1 ? 0.55 : 0.42;
-          const flex = isFistThumb
-            ? meas * 0.2 + fistFlex * 0.8
-            : meas;
-          _euler.set(0, 0, flex);
-          q3D.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
+          const jFlex = pb.jointIdx === 1 ? thumbDistFlex : thumbDistFlex * 0.76;
+          _euler.set(0, 0, jFlex);
         }
+        q3D.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
       } else {
         const f = pb.fingerIdx;
         if (pb.jointIdx === 0) {
@@ -1558,7 +1581,7 @@ export class Bip01PoseRetargeter {
         q3D.copy(pb.zeroLocalQuat).multiply(_qDelta.setFromEuler(_euler));
       }
 
-      pb.bone.quaternion.slerp(q3D, blend);
+      pb.bone.quaternion.slerp(q3D, fingerBlend);
       pb.bone.updateMatrixWorld(true);
     }
   }
@@ -1672,7 +1695,7 @@ export class Bip01PoseRetargeter {
       const detectedHand = isHandDetected(hand);
       if (detectedHand) {
         this.lastValidHand[side] = hand;
-        this.handHoldCounter[side] = 10;
+        this.handHoldCounter[side] = 3;
       } else if (this.handHoldCounter[side] > 0) {
         this.handHoldCounter[side] -= 1;
       } else {
