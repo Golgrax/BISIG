@@ -45,6 +45,9 @@ import {
   applyFaceControls,
   applyHandControls,
   applyHandPreset,
+  applyMultiJointMove,
+  applyMultiJointRotate,
+  applyMultiJointStretch,
   applyWeightedDeltaToSequence,
   bakeSpeedRetiming,
   blendRestEnds,
@@ -58,18 +61,16 @@ import {
   extractHandControls,
   interpolateRange,
   mirrorPoseFrame,
-  moveJointMP,
   reverseSequence,
   rollHandLocal,
-  rotateJointEuler,
   smoothTimelineFrames,
-  stretchJointScale,
   tweenAllMarkedKeyframes,
   type FaceControlsState,
   type FrameEditScope,
   type HandControlsState,
   type HandPresetId,
   type HandSide,
+  type HandTargetMode,
   type StudioJointId,
 } from './studioMath';
 import {
@@ -356,14 +357,28 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [viewMode, setViewMode] = useState<'3d' | 'split' | '2d'>('3d');
   const [gizmoTool, setGizmoTool] = useState<GizmoTool>('translate');
   const [gizmoSpace, setGizmoSpace] = useState<'world' | 'local'>('world');
-  const [selectedJoint, setSelectedJoint] = useState<StudioJointId | null>('R_WRIST');
+  const [selectedJoints, setSelectedJoints] = useState<StudioJointId[]>(['R_WRIST']);
+  const [multiSelectJoints, setMultiSelectJoints] = useState<boolean>(false);
+  const [mirrorSymmetry, setMirrorSymmetry] = useState<boolean>(true);
   const [showRig, setShowRig] = useState<boolean>(true);
   const [autoElbowIk, setAutoElbowIk] = useState<boolean>(true);
   const [onionSkin, setOnionSkin] = useState<boolean>(true);
 
   // Inspector controls
   const [inspectorTab, setInspectorTab] = useState<'hand' | 'transform' | 'face' | 'clip'>('hand');
-  const [activeHandSide, setActiveHandSide] = useState<HandSide>('right');
+  const [handTarget, setHandTarget] = useState<HandTargetMode>('right');
+  const [refreshFromVideo, setRefreshFromVideo] = useState<boolean>(false);
+
+  const primaryJoint: StudioJointId | null = selectedJoints[0] ?? null;
+  const targetHandSides: HandSide[] = useMemo(
+    () => (handTarget === 'both' ? ['right', 'left'] : [handTarget]),
+    [handTarget],
+  );
+  const selectedJointsLabel = useMemo(() => {
+    if (selectedJoints.length === 0) return 'None';
+    if (selectedJoints.length <= 2) return selectedJoints.join(' + ');
+    return `${selectedJoints.length} joints (${selectedJoints[0]}…)`;
+  }, [selectedJoints]);
 
   // Submission / review modals
   const [loadingWord, setLoadingWord] = useState<boolean>(false);
@@ -404,7 +419,27 @@ const StudioPage: React.FC<StudioPageProps> = ({
   useEffect(() => {
     setHandDraft(null);
     setFaceDraft(null);
-  }, [safeIdx, activeHandSide]);
+  }, [safeIdx, handTarget]);
+
+  const handleSelectJoint = useCallback(
+    (joint: StudioJointId | null, forceMultiToggle?: boolean) => {
+      const toggleMode = Boolean(forceMultiToggle || multiSelectJoints);
+      if (!joint) {
+        if (!toggleMode) setSelectedJoints([]);
+        return;
+      }
+      setSelectedJoints((prev) => {
+        if (!toggleMode) return [joint];
+        return prev.includes(joint) ? prev.filter((id) => id !== joint) : [...prev, joint];
+      });
+    },
+    [multiSelectJoints],
+  );
+
+  const selectJointGroup = useCallback((group: StudioJointId[], handMode?: HandTargetMode) => {
+    setSelectedJoints(group);
+    if (handMode) setHandTarget(handMode);
+  }, []);
 
   const beginStroke = useCallback(
     (label: string) => {
@@ -448,11 +483,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
           type: 'APPLY_MUTATION',
           nextFrames,
           markKeyframe: safeIdx,
-          label: `Edit ${selectedJoint || 'pose'}`,
+          label: `Edit ${selectedJointsLabel}`,
         });
       }
     },
-    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, currentFrame, selectedJoint],
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, currentFrame, selectedJointsLabel],
   );
 
   /** Atomic multi-frame or single-frame transformation with clean 1-step Undo entry. */
@@ -474,9 +509,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
     [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius],
   );
 
-  // Load skeleton for a word from VM2
+  // Load skeleton for a word or multi-word phrase from VM2
   const loadWordSkeleton = useCallback(
-    async (targetWord: string, targetLang: 'fsl' | 'asl' = lang) => {
+    async (targetWord: string, targetLang: 'fsl' | 'asl' = lang, forceRefresh = refreshFromVideo) => {
       const clean = targetWord.trim().toLowerCase();
       if (!clean) {
         toast.info('Type a word or pick a preset chip first.');
@@ -486,7 +521,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
       setIsPlaying(false);
       setActiveReviewEdit(null);
       try {
-        const res = await fetch(`${VM_API}/skeleton/${targetLang}/${encodeURIComponent(clean)}?mode=mixed`);
+        const refreshParam = forceRefresh ? '&refresh=1' : '';
+        const res = await fetch(`${VM_API}/skeleton/${targetLang}/${encodeURIComponent(clean)}?mode=mixed${refreshParam}`);
         const data = await res.json().catch(() => null);
         if (res.ok && Array.isArray(data?.frames) && data.frames.length > 0) {
           setWord(data.word || clean);
@@ -501,7 +537,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setTweenAnchorB(data.frames.length - 1);
           setSourceType('manual');
           setRefVideoUrl(data.url || data.remote_url || `/videos/${encodeURIComponent(clean)}.mp4`);
-          toast.success(`Loaded "${data.word || clean}" (${data.frames.length} frames)`);
+          const note = data.source === 'phrase_combined' ? ' • full phrase' : data.source === 'video_reextracted' ? ' • refreshed MP4' : '';
+          toast.success(`Loaded "${data.word || clean}" (${data.frames.length} frames${note})`);
         } else {
           toast.info(`No skeleton yet for "${clean}". Ready on neutral rig so you can author or record it.`);
           const fresh = createNeutralSequence(28);
@@ -523,7 +560,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         setLoadingWord(false);
       }
     },
-    [lang, toast],
+    [lang, refreshFromVideo, toast],
   );
 
   // Load volunteer submission for Admin Review
@@ -666,9 +703,17 @@ const StudioPage: React.FC<StudioPageProps> = ({
   }, [safeIdx, importModalOpen, webcamModalOpen, queueModalOpen]);
 
   // Live extracted controls + interactive pointer drag drafts (eliminates slider snap-back!)
+  const inspectHandSide: HandSide = useMemo(() => {
+    if (handTarget === 'left') return 'left';
+    if (handTarget === 'right') return 'right';
+    const hasRight = Array.isArray(currentFrame.right_hand) && currentFrame.right_hand.length >= 21;
+    const hasLeft = Array.isArray(currentFrame.left_hand) && currentFrame.left_hand.length >= 21;
+    return !hasRight && hasLeft ? 'left' : 'right';
+  }, [handTarget, currentFrame.right_hand, currentFrame.left_hand]);
+
   const extractedHandCtrls = useMemo(
-    () => extractHandControls(currentFrame, activeHandSide),
-    [currentFrame, activeHandSide],
+    () => extractHandControls(currentFrame, inspectHandSide),
+    [currentFrame, inspectHandSide],
   );
   const handCtrls = handDraft || extractedHandCtrls;
 
@@ -676,39 +721,61 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const faceCtrls = faceDraft || extractedFaceCtrls;
 
   useEffect(() => {
-    if (selectedJoint === 'L_WRIST' || selectedJoint === 'L_ELBOW' || selectedJoint === 'L_SHOULDER') {
-      setActiveHandSide('left');
-    } else if (selectedJoint === 'R_WRIST' || selectedJoint === 'R_ELBOW' || selectedJoint === 'R_SHOULDER') {
-      setActiveHandSide('right');
-    } else if (selectedJoint === 'HEAD') {
+    if (selectedJoints.length === 0) return;
+    const hasL = selectedJoints.some((j) => j === 'L_WRIST' || j === 'L_ELBOW' || j === 'L_SHOULDER');
+    const hasR = selectedJoints.some((j) => j === 'R_WRIST' || j === 'R_ELBOW' || j === 'R_SHOULDER');
+    if (hasL && hasR) {
+      setHandTarget('both');
+    } else if (hasL) {
+      setHandTarget('left');
+    } else if (hasR) {
+      setHandTarget('right');
+    } else if (selectedJoints.length === 1 && selectedJoints[0] === 'HEAD') {
       setInspectorTab('face');
     }
-  }, [selectedJoint]);
+  }, [selectedJoints]);
 
-  // Smooth live preview updater for Hand sliders
-  const previewHandCtrlsLive = (nextCtrls: HandControlsState, strokeLabel: string) => {
+  // Smooth live preview updater for Hand sliders (supports Right, Left, or Both Hands simultaneously)
+  const previewHandCtrlsLive = (
+    nextCtrls: HandControlsState,
+    strokeLabel: string,
+    patch?: { fingerIndices?: number[]; patchScale?: boolean },
+  ) => {
     setHandDraft(nextCtrls);
     const baseState = strokeRef.current;
     const refFrames = baseState ? baseState.baselineFrames : frames;
     const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+    const partialSet = patch?.fingerIndices ? new Set(patch.fingerIndices) : null;
+
+    const applySideWithWeight = (src: PoseFrame, side: HandSide, w: number): PoseFrame => {
+      if (!partialSet && !patch?.patchScale && (w >= 0.98 || editScope === 'range' || editScope === 'all')) {
+        return applyHandControls(src, side, nextCtrls);
+      }
+      const origC = extractHandControls(src, side);
+      const effScale =
+        !partialSet || patch?.patchScale ? origC.scale + (nextCtrls.scale - origC.scale) * w : origC.scale;
+      const blended: HandControlsState = {
+        detected: true,
+        scale: effScale,
+        fingers: origC.fingers.map((fp, idx) => {
+          if (partialSet && !partialSet.has(idx)) return { ...fp };
+          return {
+            curl: fp.curl + (nextCtrls.fingers[idx].curl - fp.curl) * w,
+            splay: fp.splay + (nextCtrls.fingers[idx].splay - fp.splay) * w,
+          };
+        }) as HandControlsState['fingers'],
+      };
+      return applyHandControls(src, side, blended);
+    };
 
     const updatedFrames = refFrames.map((orig, i) => {
       const w = weights[i] ?? 0;
       if (w <= 1e-4) return orig;
-      if (w >= 0.98 || editScope === 'range' || editScope === 'all') {
-        return applyHandControls(orig, activeHandSide, nextCtrls);
+      let nextFrame = orig;
+      for (const side of targetHandSides) {
+        nextFrame = applySideWithWeight(nextFrame, side, w);
       }
-      // Smooth proportional blending of finger curls/splays around current frame
-      const origC = extractHandControls(orig, activeHandSide);
-      const blended: HandControlsState = {
-        detected: true,
-        scale: origC.scale + (nextCtrls.scale - origC.scale) * w,
-        fingers: origC.fingers.map((fp, idx) => ({
-          curl: fp.curl + (nextCtrls.fingers[idx].curl - fp.curl) * w,
-          splay: fp.splay + (nextCtrls.fingers[idx].splay - fp.splay) * w,
-        })) as HandControlsState['fingers'],
-      };
-      return applyHandControls(orig, activeHandSide, blended);
+      return nextFrame;
     });
 
     if (!strokeRef.current) beginStroke(strokeLabel);
@@ -977,7 +1044,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     try {
       const extracted = await extractFramesFromVideoFile(file, {
         targetFps: importFps,
-        maxFrames: 240,
+        maxFrames: 600,
         signal: abortCtrl.signal,
         onProgress: (pct, fCount) => {
           setImportProgress({ active: true, pct, frames: fCount, error: '' });
@@ -1216,6 +1283,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
             <button type="submit" className="btn btn-outline btn-sm" disabled={loadingWord}>
               <RefreshCw size={13} className={loadingWord ? 'bsg-spin' : ''} aria-hidden="true" />
               Load Sign
+            </button>
+            <button
+              type="button"
+              className={`studio-mini-pill${refreshFromVideo ? ' is-on' : ''}`}
+              title="When active, Load Sign re-extracts all raw frames directly from the source MP4 video instead of cached JSON"
+              onClick={() => setRefreshFromVideo((v) => !v)}
+            >
+              Fresh MP4
             </button>
             <button
               type="button"
@@ -1512,12 +1587,52 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 <button
                   key={j.id}
                   type="button"
-                  className={`studio-joint-pill${selectedJoint === j.id ? ' is-active' : ''}`}
-                  onClick={() => setSelectedJoint(j.id)}
+                  className={`studio-joint-pill${selectedJoints.includes(j.id) ? ' is-active' : ''}`}
+                  title={multiSelectJoints ? 'Click to toggle in multi-selection' : 'Click to select (Shift+Click for multi-select)'}
+                  onClick={(e) => handleSelectJoint(j.id, e.shiftKey || e.ctrlKey || e.metaKey)}
                 >
                   {j.label}
                 </button>
               ))}
+            </div>
+            <div className="studio-joint-pills" aria-label="Multi-joint groups">
+              <button
+                type="button"
+                className={`studio-mini-pill${selectedJoints.includes('R_WRIST') && selectedJoints.includes('L_WRIST') && selectedJoints.length === 2 ? ' is-on' : ''}`}
+                onClick={() => selectJointGroup(['R_WRIST', 'L_WRIST'], 'both')}
+              >
+                Both Wrists
+              </button>
+              <button
+                type="button"
+                className={`studio-mini-pill${selectedJoints.includes('R_ELBOW') && selectedJoints.includes('L_ELBOW') && selectedJoints.length === 2 ? ' is-on' : ''}`}
+                onClick={() => selectJointGroup(['R_ELBOW', 'L_ELBOW'])}
+              >
+                Both Elbows
+              </button>
+              <button
+                type="button"
+                className={`studio-mini-pill${selectedJoints.length === 4 && selectedJoints.includes('R_WRIST') && selectedJoints.includes('L_ELBOW') ? ' is-on' : ''}`}
+                onClick={() => selectJointGroup(['R_WRIST', 'L_WRIST', 'R_ELBOW', 'L_ELBOW'], 'both')}
+              >
+                Both Arms
+              </button>
+              <button
+                type="button"
+                className={`studio-mini-pill${multiSelectJoints ? ' is-on' : ''}`}
+                title="Allow clicking multiple joints (or hold Shift while clicking joints in 3D)"
+                onClick={() => setMultiSelectJoints((v) => !v)}
+              >
+                + Multi ({selectedJoints.length})
+              </button>
+              <button
+                type="button"
+                className={`studio-mini-pill${mirrorSymmetry ? ' is-on' : ''}`}
+                title="Mirror X movement & rotations symmetrically when L+R joints are selected"
+                onClick={() => setMirrorSymmetry((v) => !v)}
+              >
+                Mirror Sync
+              </button>
             </div>
           </div>
 
@@ -1526,14 +1641,15 @@ const StudioPage: React.FC<StudioPageProps> = ({
               <StudioViewport3D
                 frame={currentFrame}
                 isPlaying={isPlaying}
-                selectedJoint={selectedJoint}
+                selectedJoints={selectedJoints}
                 gizmoTool={gizmoTool}
                 gizmoSpace={gizmoSpace}
+                mirrorSymmetry={mirrorSymmetry}
                 showRig={showRig}
                 autoElbowIk={autoElbowIk}
-                onSelectJoint={setSelectedJoint}
+                onSelectJoint={handleSelectJoint}
                 onLiveFrameChange={handleLiveFrameEdit}
-                onBeginStroke={() => beginStroke(`Gizmo ${gizmoTool} ${selectedJoint || 'joint'}`)}
+                onBeginStroke={() => beginStroke(`Gizmo ${gizmoTool} ${selectedJointsLabel}`)}
                 onEndStroke={endStroke}
               />
             )}
@@ -1588,13 +1704,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
           <div className="studio-inspector-body">
             {inspectorTab === 'hand' && (
               <div className="studio-insp-stack">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <div className="bsg-seg" role="group" aria-label="Target hand">
-                    <button type="button" aria-pressed={activeHandSide === 'right'} onClick={() => setActiveHandSide('right')}>
-                      Right Hand
+                    <button type="button" aria-pressed={handTarget === 'right'} onClick={() => setHandTarget('right')}>
+                      Right
                     </button>
-                    <button type="button" aria-pressed={activeHandSide === 'left'} onClick={() => setActiveHandSide('left')}>
-                      Left Hand
+                    <button type="button" aria-pressed={handTarget === 'left'} onClick={() => setHandTarget('left')}>
+                      Left
+                    </button>
+                    <button type="button" aria-pressed={handTarget === 'both'} onClick={() => setHandTarget('both')}>
+                      Both Hands
                     </button>
                   </div>
                   <button
@@ -1604,12 +1723,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     onClick={() => {
                       const a = Math.min(tweenAnchorA, tweenAnchorB);
                       const b = Math.max(tweenAnchorA, tweenAnchorB);
+                      let next = frames;
+                      for (const side of targetHandSides) {
+                        next = copyHandShapeToRange(next, a, b, currentFrame, side);
+                      }
                       dispatch({
                         type: 'APPLY_MUTATION',
-                        nextFrames: copyHandShapeToRange(frames, a, b, currentFrame, activeHandSide),
+                        nextFrames: next,
                         label: `Copy handshape ${a + 1}→${b + 1}`,
                       });
-                      toast.success(`Applied ${activeHandSide} handshape to frames ${a + 1}–${b + 1}`);
+                      toast.success(`Applied ${handTarget === 'both' ? 'both hands' : handTarget} handshape to frames ${a + 1}–${b + 1}`);
                     }}
                   >
                     Apply → A–B
@@ -1629,7 +1752,13 @@ const StudioPage: React.FC<StudioPageProps> = ({
                         className="bsg-chip"
                         onClick={() => {
                           setHandDraft(null);
-                          applyScopedUpdater(`${p.label} preset`, (f) => applyHandPreset(f, activeHandSide, p.id));
+                          applyScopedUpdater(`${p.label} preset`, (f) => {
+                            let out = f;
+                            for (const side of targetHandSides) {
+                              out = applyHandPreset(out, side, p.id);
+                            }
+                            return out;
+                          });
                         }}
                       >
                         {p.label}
@@ -1645,42 +1774,96 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Roll palm −', (f, w) => rollHandLocal(f, activeHandSide, -0.35 * w, 0, 0))}
+                      onClick={() =>
+                        applyScopedUpdater('Roll palm −', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, -0.35 * w * sgn, 0, 0);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Spin −
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Roll palm +', (f, w) => rollHandLocal(f, activeHandSide, 0.35 * w, 0, 0))}
+                      onClick={() =>
+                        applyScopedUpdater('Roll palm +', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, 0.35 * w * sgn, 0, 0);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Spin +
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Tilt palm fwd', (f, w) => rollHandLocal(f, activeHandSide, 0, 0.28 * w, 0))}
+                      onClick={() =>
+                        applyScopedUpdater('Tilt palm fwd', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, 0, 0.28 * w * sgn, 0);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Flex +
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Tilt palm back', (f, w) => rollHandLocal(f, activeHandSide, 0, -0.28 * w, 0))}
+                      onClick={() =>
+                        applyScopedUpdater('Tilt palm back', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, 0, -0.28 * w * sgn, 0);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Extend
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Turn yaw −', (f, w) => rollHandLocal(f, activeHandSide, 0, 0, -0.28 * w))}
+                      onClick={() =>
+                        applyScopedUpdater('Turn yaw −', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, 0, 0, -0.28 * w * sgn);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Turn −
                     </button>
                     <button
                       type="button"
                       className="btn btn-outline btn-sm"
-                      onClick={() => applyScopedUpdater('Turn yaw +', (f, w) => rollHandLocal(f, activeHandSide, 0, 0, 0.28 * w))}
+                      onClick={() =>
+                        applyScopedUpdater('Turn yaw +', (f, w) => {
+                          let out = f;
+                          for (const side of targetHandSides) {
+                            const sgn = targetHandSides.length > 1 && side === 'left' ? -1 : 1;
+                            out = rollHandLocal(out, side, 0, 0, 0.28 * w * sgn);
+                          }
+                          return out;
+                        })
+                      }
                     >
                       Turn +
                     </button>
@@ -1747,7 +1930,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
                       const nextFingers = handCtrls.fingers.map((fp, i) =>
                         selectedFingers.has(i) ? { ...fp, curl } : { ...fp },
                       ) as HandControlsState['fingers'];
-                      previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger curl');
+                      previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger curl', {
+                        fingerIndices: Array.from(selectedFingers),
+                      });
                     }}
                     onPointerUp={endStroke}
                     onBlur={endStroke}
@@ -1767,7 +1952,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
                         const nextFingers = handCtrls.fingers.map((fp, i) =>
                           selectedFingers.has(i) ? { ...fp, splay } : { ...fp },
                         ) as HandControlsState['fingers'];
-                        previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger splay');
+                        previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, 'Group finger splay', {
+                          fingerIndices: Array.from(selectedFingers),
+                        });
                       }}
                       onPointerUp={endStroke}
                       onBlur={endStroke}
@@ -1788,7 +1975,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     step={0.02}
                     value={handCtrls.scale}
                     onPointerDown={() => beginStroke('Hand scale')}
-                    onChange={(e) => previewHandCtrlsLive({ ...handCtrls, scale: Number(e.target.value) }, 'Hand scale')}
+                    onChange={(e) =>
+                      previewHandCtrlsLive({ ...handCtrls, scale: Number(e.target.value) }, 'Hand scale', {
+                        patchScale: true,
+                      })
+                    }
                     onPointerUp={endStroke}
                     onBlur={endStroke}
                   />
@@ -1818,7 +2009,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
                             const nextFingers = handCtrls.fingers.map((fp, i) =>
                               i === idx ? { ...fp, curl } : { ...fp },
                             ) as HandControlsState['fingers'];
-                            previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} curl`);
+                            previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} curl`, {
+                              fingerIndices: [idx],
+                            });
                           }}
                           onPointerUp={endStroke}
                           onBlur={endStroke}
@@ -1839,7 +2032,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
                               const nextFingers = handCtrls.fingers.map((fp, i) =>
                                 i === idx ? { ...fp, splay } : { ...fp },
                               ) as HandControlsState['fingers'];
-                              previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} splay`);
+                              previewHandCtrlsLive({ ...handCtrls, fingers: nextFingers }, `${fname} splay`, {
+                                fingerIndices: [idx],
+                              });
                             }}
                             onPointerUp={endStroke}
                             onBlur={endStroke}
@@ -1855,42 +2050,42 @@ const StudioPage: React.FC<StudioPageProps> = ({
             {inspectorTab === 'transform' && (
               <div className="studio-insp-stack">
                 <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                  Precision nudges for <strong style={{ color: 'var(--fg)' }}>{selectedJoint || 'None'}</strong> ({editScope}).
+                  Precision nudges for <strong style={{ color: 'var(--fg)' }}>{selectedJointsLabel}</strong> ({editScope}).
                 </p>
 
-                {selectedJoint ? (
+                {primaryJoint ? (
                   <>
                     <div>
                       <span className="bsg-label">Nudge Position (Move)</span>
                       <div className="studio-nudge-grid">
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} X−`, (f, w) => moveJointMP(f, selectedJoint, -0.025 * w, 0, 0, autoElbowIk))}>X −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} X+`, (f, w) => moveJointMP(f, selectedJoint, 0.025 * w, 0, 0, autoElbowIk))}>X +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Up`, (f, w) => moveJointMP(f, selectedJoint, 0, -0.025 * w, 0, autoElbowIk))}>Up</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Down`, (f, w) => moveJointMP(f, selectedJoint, 0, 0.025 * w, 0, autoElbowIk))}>Down</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Fwd`, (f, w) => moveJointMP(f, selectedJoint, 0, 0, -0.05 * w, autoElbowIk))}>Fwd</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJoint} Back`, (f, w) => moveJointMP(f, selectedJoint, 0, 0, 0.05 * w, autoElbowIk))}>Back</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} X−`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, -0.025 * w, 0, 0, autoElbowIk, mirrorSymmetry))}>X −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} X+`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, 0.025 * w, 0, 0, autoElbowIk, mirrorSymmetry))}>X +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} Up`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, 0, -0.025 * w, 0, autoElbowIk, mirrorSymmetry))}>Up</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} Down`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, 0, 0.025 * w, 0, autoElbowIk, mirrorSymmetry))}>Down</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} Fwd`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, 0, 0, -0.05 * w, autoElbowIk, mirrorSymmetry))}>Fwd</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Move ${selectedJointsLabel} Back`, (f, w) => applyMultiJointMove(f, primaryJoint, selectedJoints, 0, 0, 0.05 * w, autoElbowIk, mirrorSymmetry))}>Back</button>
                       </div>
                     </div>
 
                     <div>
                       <span className="bsg-label">Rotate Euler Step (12 deg)</span>
                       <div className="studio-nudge-grid">
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0.21 * w, 0, 0))}>Pitch +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, -0.21 * w, 0, 0))}>Pitch −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0.21 * w, 0))}>Yaw +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, -0.21 * w, 0))}>Yaw −</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll+ ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0, 0.21 * w))}>Roll +</button>
-                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll− ${selectedJoint}`, (f, w) => rotateJointEuler(f, selectedJoint, 0, 0, -0.21 * w))}>Roll −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch+ ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, 0.21 * w, 0, 0, mirrorSymmetry))}>Pitch +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Pitch− ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, -0.21 * w, 0, 0, mirrorSymmetry))}>Pitch −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw+ ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, 0, 0.21 * w, 0, mirrorSymmetry))}>Yaw +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Yaw− ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, 0, -0.21 * w, 0, mirrorSymmetry))}>Yaw −</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll+ ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, 0, 0, 0.21 * w, mirrorSymmetry))}>Roll +</button>
+                        <button type="button" className="btn btn-outline btn-sm" onClick={() => applyScopedUpdater(`Roll− ${selectedJointsLabel}`, (f, w) => applyMultiJointRotate(f, primaryJoint, selectedJoints, 0, 0, -0.21 * w, mirrorSymmetry))}>Roll −</button>
                       </div>
                     </div>
 
                     <div>
                       <span className="bsg-label">Stretch / Reach</span>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Shrink ${selectedJoint}`, (f, w) => stretchJointScale(f, selectedJoint, 1 - 0.08 * w))}>
+                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Shrink ${selectedJointsLabel}`, (f, w) => applyMultiJointStretch(f, selectedJoints, 1 - 0.08 * w))}>
                           Shrink 8%
                         </button>
-                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Stretch ${selectedJoint}`, (f, w) => stretchJointScale(f, selectedJoint, 1 + 0.08 * w))}>
+                        <button type="button" className="btn btn-outline btn-sm" style={{ flex: 1 }} onClick={() => applyScopedUpdater(`Stretch ${selectedJointsLabel}`, (f, w) => applyMultiJointStretch(f, selectedJoints, 1 + 0.08 * w))}>
                           Stretch 8%
                         </button>
                       </div>
@@ -1898,7 +2093,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   </>
                 ) : (
                   <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)' }}>
-                    Click a joint sphere in the 3D scene to edit it.
+                    Click one or more joint spheres in the 3D scene (or choose a preset strip above) to edit them.
                   </p>
                 )}
 
@@ -2223,6 +2418,17 @@ const StudioPage: React.FC<StudioPageProps> = ({
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTweenAnchorB(safeIdx)}>
               Set B ({tweenAnchorB + 1})
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title="Span Anchors A–B across the entire clip"
+              onClick={() => {
+                setTweenAnchorA(0);
+                setTweenAnchorB(Math.max(0, frames.length - 1));
+              }}
+            >
+              A–B All (1–{frames.length})
             </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={() => handleTweenRange('easeInOut')}>
               <ArrowLeftRight size={13} aria-hidden="true" /> Tween A→B

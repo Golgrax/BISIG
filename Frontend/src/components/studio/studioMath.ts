@@ -19,6 +19,7 @@ export type StudioJointId =
   | 'TORSO';
 
 export type HandSide = 'left' | 'right';
+export type HandTargetMode = 'right' | 'left' | 'both';
 export type HandPresetId = 'open' | 'point' | 'fist' | 'ily' | 'pinch' | 'three' | 'relaxed';
 
 export interface FingerParam {
@@ -163,7 +164,7 @@ export function createNeutralPoseFrame(): PoseFrame {
 }
 
 export function createNeutralSequence(count = 24): PoseFrame[] {
-  const safeCount = clamp(Math.round(count), 4, 240);
+  const safeCount = clamp(Math.round(count), 4, 1200);
   const seed = createNeutralPoseFrame();
   return Array.from({ length: safeCount }, () => cloneFrame(seed));
 }
@@ -1188,7 +1189,7 @@ export function bakeSpeedRetiming(frames: PoseFrame[], speedMultiplier: number):
   if (frames.length <= 2) return cloneFrames(frames);
   const spd = clamp(speedMultiplier, 0.25, 2.5);
   if (Math.abs(spd - 1) < 0.02) return cloneFrames(frames);
-  const targetLen = clamp(Math.round(frames.length / spd), 4, 420);
+  const targetLen = clamp(Math.round(frames.length / spd), 4, 1200);
   const out: PoseFrame[] = new Array(targetLen);
   for (let i = 0; i < targetLen; i++) {
     const srcPos = (i / Math.max(1, targetLen - 1)) * (frames.length - 1);
@@ -1234,4 +1235,59 @@ export function anchorHandsToWrists(frames: PoseFrame[]): PoseFrame[] {
     }
     return next;
   });
+}
+
+function isOppositeLimbPair(primary: StudioJointId, other: StudioJointId): boolean {
+  const pSide = primary.startsWith('L_') ? 'L' : primary.startsWith('R_') ? 'R' : '';
+  const oSide = other.startsWith('L_') ? 'L' : other.startsWith('R_') ? 'R' : '';
+  return Boolean(pSide && oSide && pSide !== oSide);
+}
+
+/** Moves 1 or more selected joints together (mirroring X symmetrically across L/R pairs when enabled). */
+export function applyMultiJointMove(
+  frame: PoseFrame,
+  primary: StudioJointId,
+  joints: StudioJointId[],
+  dx: number,
+  dy: number,
+  dz: number,
+  autoElbowIk = true,
+  mirrorSymmetry = true,
+): PoseFrame {
+  const unique = Array.from(new Set(joints.length > 0 ? joints : [primary]));
+  let out = frame;
+  for (const jId of unique) {
+    const flipX = mirrorSymmetry && jId !== primary && isOppositeLimbPair(primary, jId) ? -1 : 1;
+    out = moveJointMP(out, jId, dx * flipX, dy, dz, autoElbowIk);
+  }
+  return out;
+}
+
+/** Rotates 1 or more selected joints together (mirroring Yaw & Roll across opposite sides when enabled). */
+export function applyMultiJointRotate(
+  frame: PoseFrame,
+  primary: StudioJointId,
+  joints: StudioJointId[],
+  rx: number,
+  ry: number,
+  rz: number,
+  mirrorSymmetry = true,
+): PoseFrame {
+  const unique = Array.from(new Set(joints.length > 0 ? joints : [primary]));
+  let out = frame;
+  for (const jId of unique) {
+    const flip = mirrorSymmetry && jId !== primary && isOppositeLimbPair(primary, jId) ? -1 : 1;
+    out = rotateJointEuler(out, jId, rx, ry * flip, rz * flip);
+  }
+  return out;
+}
+
+/** Stretches 1 or more selected joints / hands together uniformly. */
+export function applyMultiJointStretch(frame: PoseFrame, joints: StudioJointId[], factor: number): PoseFrame {
+  const unique = Array.from(new Set(joints));
+  let out = frame;
+  for (const jId of unique) {
+    out = stretchJointScale(out, jId, factor);
+  }
+  return out;
 }

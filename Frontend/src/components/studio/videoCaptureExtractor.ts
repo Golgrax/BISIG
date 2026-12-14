@@ -77,7 +77,7 @@ export async function extractFramesFromVideoFile(
   options: VideoExtractOptions = {},
 ): Promise<PoseFrame[]> {
   const targetFps = options.targetFps ?? 24;
-  const maxFrames = options.maxFrames ?? 260;
+  const maxFrames = options.maxFrames ?? 600;
 
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');

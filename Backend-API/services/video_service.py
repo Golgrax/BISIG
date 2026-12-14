@@ -188,8 +188,8 @@ def _round_landmarks(lms):
 def compact_skeleton_frames(frames):
     if not isinstance(frames, list) or len(frames) == 0:
         raise ValueError("Frames array must be non-empty")
-    if len(frames) > 600:
-        raise ValueError("Animation exceeds 600 frame maximum")
+    if len(frames) > 1200:
+        raise ValueError("Animation exceeds 1200 frame maximum")
     cleaned = []
     for f in frames:
         if not isinstance(f, dict):
@@ -236,49 +236,70 @@ async def save_skeleton_override(word: str, lang: str, frames: list):
 
     return {"word": clean_word, "lang": clean_lang, "frameCount": len(cleaned_frames)}
 
-async def get_editable_word_skeleton(word: str, lang: str = "fsl", mode: str = "mixed"):
+async def get_editable_word_skeleton(word: str, lang: str = "fsl", mode: str = "mixed", refresh: bool = False):
     clean_word = word.lower().strip()
     clean_lang = (lang or "fsl").lower().strip()
     if clean_lang not in ("fsl", "asl"):
         clean_lang = "fsl"
-    if not clean_word or not re.match(r'^[a-z0-9\s\(\)]+$', clean_word):
+    if not clean_word or "/" in clean_word or "\\" in clean_word or ".." in clean_word:
         return None
 
-    direct_path = os.path.join(get_lang_dir(SKELETONS_DIR, clean_lang), f"{clean_word}.json")
-    if os.path.exists(direct_path):
-        try:
-            async with aiofiles.open(direct_path, mode='r') as f:
-                content = await f.read()
-                if content.strip():
-                    return {
-                        "word": clean_word,
-                        "lang": clean_lang,
-                        "frames": json.loads(content),
-                        "filename": f"{clean_word}.mp4",
-                        "source": "skeleton_file",
-                    }
-        except Exception:
-            pass
+    is_safe_single = bool(re.match(r'^[a-z0-9\s\(\)]+$', clean_word))
+    if is_safe_single and not refresh:
+        direct_path = os.path.join(get_lang_dir(SKELETONS_DIR, clean_lang), f"{clean_word}.json")
+        if os.path.exists(direct_path):
+            try:
+                async with aiofiles.open(direct_path, mode='r') as f:
+                    content = await f.read()
+                    if content.strip():
+                        return {
+                            "word": clean_word,
+                            "lang": clean_lang,
+                            "frames": json.loads(content),
+                            "filename": f"{clean_word}.mp4",
+                            "source": "skeleton_file",
+                        }
+            except Exception:
+                pass
 
-    # Fallback: resolve via standard lookup/extraction (supports Variant videos + ASL fallback in mixed mode)
-    vid = await get_or_fetch_video(clean_word, lang=clean_lang, is_letter=(len(clean_word) == 1))
-    if not vid and mode == "mixed":
-        other = "asl" if clean_lang == "fsl" else "fsl"
-        vid = await get_or_fetch_video(clean_word, lang=other, is_letter=(len(clean_word) == 1))
-    if not vid:
-        return None
+    # Fallback: resolve single word via video lookup (supports Variant videos + ASL fallback in mixed mode)
+    vid = None
+    if is_safe_single:
+        vid = await get_or_fetch_video(clean_word, lang=clean_lang, is_letter=(len(clean_word) == 1))
+        if not vid and mode == "mixed":
+            other = "asl" if clean_lang == "fsl" else "fsl"
+            vid = await get_or_fetch_video(clean_word, lang=other, is_letter=(len(clean_word) == 1))
 
-    skel = await get_skeleton_for_video(vid)
-    if not skel:
-        return None
-    return {
-        "word": vid["word"],
-        "lang": vid.get("lang", clean_lang),
-        "frames": skel,
-        "filename": vid.get("filename", f"{clean_word}.mp4"),
-        "remote_url": vid.get("remote_url"),
-        "source": "extracted",
-    }
+    if vid:
+        skel = None
+        if refresh:
+            vid_path = os.path.join(VIDEOS_DIR, vid.get("lang", clean_lang), vid["filename"])
+            if os.path.exists(vid_path):
+                skel = await skeleton_service.extract_skeleton(vid_path)
+        if not skel:
+            skel = await get_skeleton_for_video(vid)
+        if skel:
+            return {
+                "word": vid["word"],
+                "lang": vid.get("lang", clean_lang),
+                "frames": skel,
+                "filename": vid.get("filename", f"{clean_word}.mp4"),
+                "remote_url": vid.get("remote_url"),
+                "source": "extracted" if refresh else "skeleton_file",
+            }
+
+    # Final fallback: resolve multi-word phrase or hyphenated/punctuated phrase into full combined frames
+    phrase_frames = await get_full_skeleton_data(clean_word, lang=clean_lang, mode=mode)
+    if phrase_frames:
+        return {
+            "word": clean_word,
+            "lang": clean_lang,
+            "frames": phrase_frames,
+            "filename": f"{clean_word}.mp4",
+            "remote_url": None,
+            "source": "phrase_combined",
+        }
+    return None
 
 async def get_skeleton_for_video(video_info: dict):
     if not video_info:

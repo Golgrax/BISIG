@@ -234,8 +234,9 @@ async def get_editable_skeleton(
     lang: str,
     word: str,
     mode: str = Query("mixed", description="Mode: 'mixed' or 'pure'"),
+    refresh: int = Query(0, description="Set to 1 to force re-extraction from source MP4"),
 ):
-    data = await video_service.get_editable_word_skeleton(word, lang=lang, mode=mode)
+    data = await video_service.get_editable_word_skeleton(word, lang=lang, mode=mode, refresh=bool(refresh))
     if not data:
         raise HTTPException(status_code=404, detail=f"No skeleton data found for '{word}'")
 

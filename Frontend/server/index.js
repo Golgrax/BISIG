@@ -22,7 +22,7 @@ db.pragma('cache_size = -2000');
 db.pragma('temp_store = FILE');
 
 const defaultJsonParser = bodyParser.json({ limit: '100kb' });
-const studioJsonParser = bodyParser.json({ limit: '16mb' });
+const studioJsonParser = bodyParser.json({ limit: '32mb' });
 
 app.use(cors());
 app.use((req, res, next) => {
@@ -1191,8 +1191,8 @@ const compactStudioFrames = (rawFrames) => {
   if (!Array.isArray(rawFrames) || rawFrames.length === 0) {
     throw new Error('Animation must contain at least 1 frame.');
   }
-  if (rawFrames.length > 450) {
-    throw new Error('Animation cannot exceed 450 frames.');
+  if (rawFrames.length > 1200) {
+    throw new Error('Animation cannot exceed 1200 frames.');
   }
   const cleaned = [];
   for (const frame of rawFrames) {

@@ -7,11 +7,11 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Bip01PoseRetargeter, type PoseFrame } from '../artwork/poseRetargeter';
 import {
+  applyMultiJointMove,
+  applyMultiJointRotate,
+  applyMultiJointStretch,
   avatarToMpDelta,
   cloneFrame,
-  moveJointMP,
-  rotateJointEuler,
-  stretchJointScale,
   type StudioJointId,
 } from './studioMath';
 
@@ -20,12 +20,13 @@ export type GizmoTool = 'select' | 'translate' | 'rotate' | 'scale';
 export interface StudioViewport3DProps {
   frame: PoseFrame;
   isPlaying: boolean;
-  selectedJoint: StudioJointId | null;
+  selectedJoints: StudioJointId[];
   gizmoTool: GizmoTool;
   gizmoSpace?: 'world' | 'local';
+  mirrorSymmetry?: boolean;
   showRig: boolean;
   autoElbowIk: boolean;
-  onSelectJoint: (joint: StudioJointId | null) => void;
+  onSelectJoint: (joint: StudioJointId | null, multiToggle?: boolean) => void;
   onLiveFrameChange: (updatedFrame: PoseFrame) => void;
   onBeginStroke?: () => void;
   onEndStroke?: () => void;
@@ -55,9 +56,10 @@ const RIG_BONE_PAIRS: Array<[StudioJointId, StudioJointId]> = [
 const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   frame,
   isPlaying,
-  selectedJoint,
+  selectedJoints,
   gizmoTool,
   gizmoSpace = 'world',
+  mirrorSymmetry = true,
   showRig,
   autoElbowIk,
   onSelectJoint,
@@ -69,9 +71,11 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
   const frameRef = useRef(frame);
   const isPlayingRef = useRef(isPlaying);
-  const selectedJointRef = useRef(selectedJoint);
+  const selectedJointsRef = useRef<StudioJointId[]>(selectedJoints);
+  const primaryJointRef = useRef<StudioJointId | null>(selectedJoints[selectedJoints.length - 1] ?? null);
   const gizmoToolRef = useRef(gizmoTool);
   const gizmoSpaceRef = useRef(gizmoSpace);
+  const mirrorSymRef = useRef(mirrorSymmetry);
   const showRigRef = useRef(showRig);
   const autoIkRef = useRef(autoElbowIk);
   const callbacksRef = useRef({
@@ -83,9 +87,11 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
   frameRef.current = frame;
   isPlayingRef.current = isPlaying;
-  selectedJointRef.current = selectedJoint;
+  selectedJointsRef.current = selectedJoints;
+  primaryJointRef.current = selectedJoints[selectedJoints.length - 1] ?? null;
   gizmoToolRef.current = gizmoTool;
   gizmoSpaceRef.current = gizmoSpace;
+  mirrorSymRef.current = mirrorSymmetry;
   showRigRef.current = showRig;
   autoIkRef.current = autoElbowIk;
   callbacksRef.current = {
@@ -106,7 +112,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   // Sync gizmo attachment / mode / space whenever tool, space, or selection updates
   useEffect(() => {
     sceneRefs.current.syncGizmoSelection?.();
-  }, [selectedJoint, gizmoTool, gizmoSpace, isPlaying]);
+  }, [selectedJoints, gizmoTool, gizmoSpace, isPlaying]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -230,7 +236,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
     const shRefPos = new THREE.Vector3();
 
     const syncGizmoSelection = () => {
-      const sel = selectedJointRef.current;
+      const sel = primaryJointRef.current;
       const tool = gizmoToolRef.current;
       const space = gizmoSpaceRef.current;
       const playing = isPlayingRef.current;
@@ -255,7 +261,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       isDraggingGizmo = dragging;
       orbit.enabled = !dragging;
 
-      const sel = selectedJointRef.current;
+      const sel = primaryJointRef.current;
       if (dragging && sel && jointHandles[sel]) {
         const proxy = jointHandles[sel];
         if (boneObjects[sel]) {
@@ -283,14 +289,14 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
     tCtrl.addEventListener('objectChange', () => {
       if (!isDraggingGizmo || !retargeter) return;
-      const sel = selectedJointRef.current;
+      const sel = primaryJointRef.current;
+      const allSel = selectedJointsRef.current;
       const tool = gizmoToolRef.current;
       if (!sel || !jointHandles[sel]) return;
       const proxy = jointHandles[sel];
       const curFrame = frameRef.current;
 
       if (tool === 'translate') {
-        // Prevent wrist/elbow gizmo from flying beyond arm reach envelope
         if (sel === 'L_WRIST' || sel === 'R_WRIST' || sel === 'L_ELBOW' || sel === 'R_ELBOW') {
           const shId: StudioJointId = sel.startsWith('L_') ? 'L_SHOULDER' : 'R_SHOULDER';
           const shBone = boneObjects[shId];
@@ -312,7 +318,16 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
         const deltaWorld = proxy.position.clone().sub(dragPrevPos);
         if (deltaWorld.lengthSq() > 1e-10) {
           const { dx, dy, dz } = avatarToMpDelta(curFrame.pose, deltaWorld.x, deltaWorld.y, deltaWorld.z);
-          const nextFrame = moveJointMP(curFrame, sel, dx, dy, dz, autoIkRef.current);
+          const nextFrame = applyMultiJointMove(
+            curFrame,
+            sel,
+            allSel,
+            dx,
+            dy,
+            dz,
+            autoIkRef.current,
+            mirrorSymRef.current,
+          );
           dragPrevPos.copy(proxy.position);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
@@ -323,7 +338,15 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
         const qDelta = dragPrevQuat.clone().invert().multiply(proxy.quaternion);
         const euler = new THREE.Euler().setFromQuaternion(qDelta, 'XYZ');
         if (Math.abs(euler.x) + Math.abs(euler.y) + Math.abs(euler.z) > 1e-5) {
-          const nextFrame = rotateJointEuler(curFrame, sel, euler.x, euler.y, euler.z);
+          const nextFrame = applyMultiJointRotate(
+            curFrame,
+            sel,
+            allSel,
+            euler.x,
+            euler.y,
+            euler.z,
+            mirrorSymRef.current,
+          );
           dragPrevQuat.copy(proxy.quaternion);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
@@ -335,7 +358,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
         const avgNow = Math.max(0.05, (proxy.scale.x + proxy.scale.y + proxy.scale.z) / 3);
         const relFactor = avgNow / avgPrev;
         if (Math.abs(relFactor - 1) > 1e-4) {
-          const nextFrame = stretchJointScale(curFrame, sel, relFactor);
+          const nextFrame = applyMultiJointStretch(curFrame, allSel, relFactor);
           dragPrevScale.copy(proxy.scale);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
@@ -380,7 +403,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       if (moved > 5) return;
       const jId = pickJointAt(e.clientX, e.clientY);
       if (jId) {
-        callbacksRef.current.onSelectJoint(jId);
+        callbacksRef.current.onSelectJoint(jId, e.shiftKey || e.ctrlKey || e.metaKey);
       }
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -484,10 +507,11 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
         }
         modelRoot.updateMatrixWorld(true);
 
-        const sel = selectedJointRef.current;
+        const sel = primaryJointRef.current;
+        const selectedSet = new Set(selectedJointsRef.current);
         const tool = gizmoToolRef.current;
         const showHandles = showRigRef.current && !isPlayingRef.current;
-        rigGroup.visible = showHandles || Boolean(sel && !isPlayingRef.current);
+        rigGroup.visible = showHandles || (selectedSet.size > 0 && !isPlayingRef.current);
 
         (Object.keys(JOINT_BONE_MAP) as StudioJointId[]).forEach((jId) => {
           const bone = boneObjects[jId];
@@ -501,13 +525,18 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
               handle.scale.set(1, 1, 1);
             }
           }
-          const isSelected = sel === jId;
+          const isPrimary = sel === jId;
+          const isSelected = selectedSet.has(jId);
           const isHovered = hoveredJoint === jId;
           handle.visible = showHandles || isSelected;
           const mat = handle.material as THREE.MeshBasicMaterial;
-          if (isSelected) {
-            handle.scale.setScalar(tool === 'scale' && isDraggingGizmo ? handle.scale.x : 1.42);
+          if (isPrimary) {
+            handle.scale.setScalar(tool === 'scale' && isDraggingGizmo ? handle.scale.x : 1.44);
             mat.color.setHex(0xffffff);
+            mat.opacity = 1;
+          } else if (isSelected) {
+            handle.scale.setScalar(1.36);
+            mat.color.setHex(0x86efac);
             mat.opacity = 1;
           } else if (isHovered) {
             handle.scale.setScalar(1.32);
