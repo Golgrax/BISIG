@@ -14,10 +14,19 @@
 # limitations under the License.
 
 import asyncio
+import ctypes
 import gc
 import json
 import math
 import os
+
+
+def _release_glibc_memory():
+    """Instructs glibc to immediately return freed MediaPipe/OpenCV arenas to Linux RAM."""
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
 
 # Paths to model files relative to this file
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -159,10 +168,12 @@ def _extract_skeleton_sync(video_path: str):
                         f_lms[key] = [{"x": round(lm.x, 4), "y": round(lm.y, 4), "z": round(lm.z, 4)} for lm in h_pts]
 
                 results_data.append(f_lms)
+                del p_res, h_res, f_res, mp_image, image_rgb
                 f_idx += 1
     finally:
         cap.release()
         gc.collect()
+        _release_glibc_memory()
 
     return results_data
 

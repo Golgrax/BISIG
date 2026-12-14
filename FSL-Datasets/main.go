@@ -18,6 +18,8 @@
 package main
 
 import (
+	"compress/gzip"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -25,9 +27,86 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 )
+
+var gzipPool = sync.Pool{
+	New: func() interface{} {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+type gzipResponseWriter struct {
+	gin.ResponseWriter
+	gz          *gzip.Writer
+	headerSent  bool
+	active      bool
+	wroteBody   bool
+}
+
+func isCompressibleMime(ct string) bool {
+	ct = strings.ToLower(ct)
+	if ct == "" {
+		return false
+	}
+	return strings.HasPrefix(ct, "text/") ||
+		strings.Contains(ct, "javascript") ||
+		strings.Contains(ct, "json") ||
+		strings.Contains(ct, "svg") ||
+		strings.Contains(ct, "gltf") ||
+		strings.Contains(ct, "wasm")
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) {
+	if !g.headerSent {
+		g.headerSent = true
+		ct := g.Header().Get("Content-Type")
+		if code != http.StatusNotModified &&
+			code != http.StatusNoContent &&
+			code != http.StatusPartialContent &&
+			g.Header().Get("Content-Encoding") == "" &&
+			isCompressibleMime(ct) {
+			g.active = true
+			g.Header().Set("Content-Encoding", "gzip")
+			g.Header().Add("Vary", "Accept-Encoding")
+			g.Header().Del("Content-Length")
+		}
+	}
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) Write(data []byte) (int, error) {
+	if !g.headerSent {
+		g.WriteHeader(http.StatusOK)
+	}
+	if g.active {
+		g.wroteBody = true
+		return g.gz.Write(data)
+	}
+	return g.ResponseWriter.Write(data)
+}
+
+func (g *gzipResponseWriter) WriteString(s string) (int, error) {
+	return g.Write([]byte(s))
+}
+
+func isStaticCompressiblePath(p string) bool {
+	if strings.HasPrefix(p, "/videos/") || strings.HasPrefix(p, "/vm-api/") ||
+		strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/skeleton_videos/") ||
+		strings.HasPrefix(p, "/ws-match") {
+		return false
+	}
+	lower := strings.ToLower(p)
+	for _, skip := range []string{".mp4", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".pdf", ".docx"} {
+		if strings.HasSuffix(lower, skip) {
+			return false
+		}
+	}
+	return true
+}
 
 func envOrDefault(key, fallback string) string {
 	if val := strings.TrimSpace(os.Getenv(key)); val != "" {
@@ -157,13 +236,39 @@ func main() {
 	s2tTarget := envOrDefault("S2T_API_URL", vmAPITarget)
 	authTarget := envOrDefault("AUTH_API_URL", "http://localhost:3001")
 
-	// 2. Static Assets & Resilient Video Routes (with long-lived cache on hashed JS/CSS)
+	// 2. Static Assets, GZip Compression & Browser Cache Headers
 	r.Use(func(c *gin.Context) {
 		p := c.Request.URL.Path
+		lower := strings.ToLower(p)
 		if strings.HasPrefix(p, "/assets/") {
 			c.Header("Cache-Control", "public, max-age=31536000, immutable")
-		} else if p == "/" || strings.HasSuffix(p, ".html") {
+		} else if strings.HasPrefix(p, "/models/") || strings.HasSuffix(lower, ".png") ||
+			strings.HasSuffix(lower, ".jpg") || strings.HasSuffix(lower, ".webp") ||
+			strings.HasSuffix(lower, ".pdf") || strings.HasSuffix(lower, ".docx") {
+			c.Header("Cache-Control", "public, max-age=604800")
+		} else if p == "/" || strings.HasSuffix(lower, ".html") {
 			c.Header("Cache-Control", "no-cache")
+		}
+
+		if c.Request.Method == http.MethodGet &&
+			c.Request.Header.Get("Range") == "" &&
+			strings.Contains(c.Request.Header.Get("Accept-Encoding"), "gzip") &&
+			isStaticCompressiblePath(p) {
+			gz := gzipPool.Get().(*gzip.Writer)
+			gz.Reset(c.Writer)
+
+			origWriter := c.Writer
+			gw := &gzipResponseWriter{ResponseWriter: origWriter, gz: gz}
+			c.Writer = gw
+			c.Next()
+			c.Writer = origWriter
+			if gw.active && gw.wroteBody {
+				_ = gz.Close()
+			} else {
+				gz.Reset(io.Discard)
+			}
+			gzipPool.Put(gz)
+			return
 		}
 		c.Next()
 	})
