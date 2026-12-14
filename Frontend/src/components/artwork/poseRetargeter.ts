@@ -98,8 +98,21 @@ export function isHandDetected(hand?: PoseLandmark[]): hand is PoseLandmark[] {
   const thumbTip = hand[4];
   const pinkyTip = hand[20];
   if (!wrist || !midMcp || !thumbTip || !pinkyTip) return false;
-  if (Math.hypot(midMcp.x - wrist.x, midMcp.y - wrist.y) <= 0.012) return false;
-  return Math.abs(thumbTip.x - pinkyTip.x) > 0.002 || Math.abs(thumbTip.y - pinkyTip.y) > 0.002;
+  // Measure 3D palm depth as well so foreshortened forward-pointing hands stay detected
+  if (
+    Math.hypot(
+      midMcp.x - wrist.x,
+      midMcp.y - wrist.y,
+      (midMcp.z ?? 0) - (wrist.z ?? 0),
+    ) <= 0.012
+  ) {
+    return false;
+  }
+  return (
+    Math.abs(thumbTip.x - pinkyTip.x) > 0.002 ||
+    Math.abs(thumbTip.y - pinkyTip.y) > 0.002 ||
+    Math.abs((thumbTip.z ?? 0) - (pinkyTip.z ?? 0)) > 0.002
+  );
 }
 
 function lerpLandmarks(
@@ -1342,6 +1355,7 @@ export class Bip01PoseRetargeter {
     hand: PoseLandmark[],
     blend: number,
     ikForeDir?: THREE.Vector3,
+    unlockLimits = false,
   ) {
     const signX = side === 'L' ? 1 : -1;
     const pts: THREE.Vector3[] = new Array(21);
@@ -1377,10 +1391,12 @@ export class Bip01PoseRetargeter {
     palmDir.normalize();
     acrossVec.normalize();
 
-    // Prevent unnatural >58deg sharp wrist kinks that crush the white sleeve cuff
-    if (ikForeDir) {
+    const exactHand = blend >= 0.99;
+
+    // Protect extreme cuff bends under safe limits; Unlock Limits gives unrestricted manual wrist angle
+    if (ikForeDir && !unlockLimits) {
       const dotFore = clamp(palmDir.dot(ikForeDir), -1, 1);
-      const maxWristRad = 1.02;
+      const maxWristRad = 1.35;
       if (dotFore < Math.cos(maxWristRad)) {
         const ang = Math.acos(dotFore);
         const keep = clamp(maxWristRad / ang, 0.35, 1);
@@ -1396,7 +1412,6 @@ export class Bip01PoseRetargeter {
     this.orientLimb(`Bip01 ${side} Hand`, _basisX, _basisY, blend);
 
     // Distribute cuff twist & radiocarpal bend cushion cleanly across ForeTwist / WristRoll / WristBridge in Forearm space
-    const exactHand = blend >= 0.99;
     const handBind = this.limbs[`Bip01 ${side} Hand`];
     if (handBind) {
       _qRel.copy(handBind.restLocalQuat).invert();
@@ -1591,7 +1606,7 @@ export class Bip01PoseRetargeter {
     }
   }
 
-  applyFrame(frame: PoseFrame, blend = 0.45) {
+  applyFrame(frame: PoseFrame, blend = 0.45, unlockLimits = false) {
     const exact = blend >= 0.99;
     const pose = frame.pose;
     if (!pose || pose.length < 17) {
@@ -1609,12 +1624,14 @@ export class Bip01PoseRetargeter {
     const shSpan = Math.max(0.18, Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y));
     const metricScale = 0.42 / shSpan;
 
-    const toAvatar = (lm: PoseLandmark) =>
-      new THREE.Vector3(
+    const toAvatar = (lm: PoseLandmark) => {
+      const dz = (lm.z ?? 0) - midZ;
+      return new THREE.Vector3(
         (lm.x - midX) * metricScale,
         -(lm.y - midY) * metricScale,
-        -clamp((lm.z ?? 0) - midZ, -1.25, 1.25) * 0.22,
+        -(unlockLimits ? dz : clamp(dz, -1.25, 1.25)) * 0.22,
       );
+    };
 
     // Prevents wrists, elbows, and hands from clipping inside suit lapels, tie, tummy, or chin
     const pushOutOfBody = (pt: THREE.Vector3, pad: number) => {
@@ -1729,8 +1746,10 @@ export class Bip01PoseRetargeter {
         wrV.y = wrV.y * 0.25 + handWr.y * 0.75;
       }
 
-      pushOutOfBody(elV, 0.042);
-      pushOutOfBody(wrV, 0.055);
+      if (!unlockLimits) {
+        pushOutOfBody(elV, 0.038);
+        pushOutOfBody(wrV, 0.045);
+      }
 
       const upperDir = elV.clone().sub(shV);
       const foreDir = wrV.clone().sub(elV);
@@ -1762,12 +1781,12 @@ export class Bip01PoseRetargeter {
       const L1 = 0.286;
       const L2 = 0.271;
       const wrTarget = wrV.clone();
-      pushOutOfBody(wrTarget, 0.058);
+      if (!unlockLimits) pushOutOfBody(wrTarget, 0.048);
 
       const toWr = wrTarget.clone().sub(shAnchor);
       const rawDist = toWr.length();
       const maxReach = L1 + L2 - 0.008;
-      const targetDist = clamp(rawDist, 0.09, maxReach);
+      const targetDist = clamp(rawDist, unlockLimits ? 0.015 : 0.08, maxReach);
       const wrDir = rawDist > 1e-5 ? toWr.normalize() : new THREE.Vector3(signX * 0.2, -0.9, 0.3).normalize();
       if (rawDist > maxReach) {
         wrTarget.copy(shAnchor).addScaledVector(wrDir, targetDist);
@@ -1790,14 +1809,16 @@ export class Bip01PoseRetargeter {
       }
 
       const solvedEl = shAnchor.clone().addScaledVector(wrDir, alongDist).addScaledVector(obsElPlane, perpDist);
-      pushOutOfBody(solvedEl, 0.042);
+      if (!unlockLimits) {
+        pushOutOfBody(solvedEl, 0.04);
 
-      const solvedMid = solvedEl.clone().lerp(wrTarget, 0.55);
-      const preMidZ = solvedMid.z;
-      pushOutOfBody(solvedMid, 0.046);
-      if (solvedMid.z - preMidZ > 0.004) {
-        solvedEl.z += (solvedMid.z - preMidZ) * 0.65;
-        pushOutOfBody(solvedEl, 0.042);
+        const solvedMid = solvedEl.clone().lerp(wrTarget, 0.55);
+        const preMidZ = solvedMid.z;
+        pushOutOfBody(solvedMid, 0.044);
+        if (solvedMid.z - preMidZ > 0.004) {
+          solvedEl.z += (solvedMid.z - preMidZ) * 0.65;
+          pushOutOfBody(solvedEl, 0.04);
+        }
       }
 
       const ikUpperDir = solvedEl.clone().sub(shAnchor).normalize();
@@ -1879,7 +1900,7 @@ export class Bip01PoseRetargeter {
       }
 
       if (activeHand) {
-        this.applyFingers3D(side, activeHand, blend, ikForeDir);
+        this.applyFingers3D(side, activeHand, blend, ikForeDir, unlockLimits);
       } else {
         for (const j of [
           this.foreTwist[side],

@@ -25,6 +25,7 @@ export interface StudioViewport3DProps {
   gizmoSpace?: 'world' | 'local';
   snapEnabled?: boolean;
   mirrorSymmetry?: boolean;
+  unlockLimits?: boolean;
   showRig: boolean;
   autoElbowIk: boolean;
   onSelectJoint: (joint: StudioJointId | null, multiToggle?: boolean) => void;
@@ -62,6 +63,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   gizmoSpace = 'world',
   snapEnabled = false,
   mirrorSymmetry = true,
+  unlockLimits = false,
   showRig,
   autoElbowIk,
   onSelectJoint,
@@ -80,6 +82,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   const gizmoSpaceRef = useRef(gizmoSpace);
   const snapRef = useRef(snapEnabled);
   const mirrorSymRef = useRef(mirrorSymmetry);
+  const unlockLimitsRef = useRef(unlockLimits);
   const showRigRef = useRef(showRig);
   const autoIkRef = useRef(autoElbowIk);
   const callbacksRef = useRef({
@@ -97,6 +100,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   gizmoSpaceRef.current = gizmoSpace;
   snapRef.current = snapEnabled;
   mirrorSymRef.current = mirrorSymmetry;
+  unlockLimitsRef.current = unlockLimits;
   showRigRef.current = showRig;
   autoIkRef.current = autoElbowIk;
   callbacksRef.current = {
@@ -322,19 +326,19 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
       const curFrame = frameRef.current;
 
       if (tool === 'translate') {
-        if (sel === 'L_WRIST' || sel === 'R_WRIST' || sel === 'L_ELBOW' || sel === 'R_ELBOW') {
+        if (!unlockLimitsRef.current && (sel === 'L_WRIST' || sel === 'R_WRIST' || sel === 'L_ELBOW' || sel === 'R_ELBOW')) {
           const shId: StudioJointId = sel.startsWith('L_') ? 'L_SHOULDER' : 'R_SHOULDER';
           const shBone = boneObjects[shId];
           if (shBone) {
             shBone.getWorldPosition(shRefPos);
             const offset = proxy.position.clone().sub(shRefPos);
-            const maxR = sel.endsWith('_WRIST') ? 0.60 : 0.34;
+            const maxR = sel.endsWith('_WRIST') ? 0.62 : 0.36;
             const len = offset.length();
             if (len > maxR) {
               offset.multiplyScalar(maxR / len);
               proxy.position.copy(shRefPos).add(offset);
-            } else if (len < 0.08 && len > 1e-5) {
-              offset.multiplyScalar(0.08 / len);
+            } else if (len < 0.07 && len > 1e-5) {
+              offset.multiplyScalar(0.07 / len);
               proxy.position.copy(shRefPos).add(offset);
             }
           }
@@ -355,7 +359,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           );
           dragPrevPos.copy(proxy.position);
           frameRef.current = nextFrame;
-          retargeter.applyFrame(nextFrame, 1);
+          retargeter.applyFrame(nextFrame, 1, unlockLimitsRef.current);
           modelRoot?.updateMatrixWorld(true);
           const totalMoved = proxy.position.clone().sub(dragStartPos);
           setDragHudText(`Move Δ (${totalMoved.x.toFixed(2)}, ${totalMoved.y.toFixed(2)}, ${totalMoved.z.toFixed(2)})m`);
@@ -374,7 +378,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           );
           dragPrevQuat.copy(proxy.quaternion);
           frameRef.current = nextFrame;
-          retargeter.applyFrame(nextFrame, 1);
+          retargeter.applyFrame(nextFrame, 1, unlockLimitsRef.current);
           modelRoot?.updateMatrixWorld(true);
           const qTotal = proxy.quaternion.clone().multiply(dragStartQuat.clone().invert());
           const degTotal = Math.round((2 * Math.acos(Math.min(1, Math.abs(qTotal.w))) * 180) / Math.PI);
@@ -389,7 +393,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           const nextFrame = applyMultiJointStretch(curFrame, allSel, relFactor);
           dragPrevScale.copy(proxy.scale);
           frameRef.current = nextFrame;
-          retargeter.applyFrame(nextFrame, 1);
+          retargeter.applyFrame(nextFrame, 1, unlockLimitsRef.current);
           modelRoot?.updateMatrixWorld(true);
           setDragHudText(`Scale ${avgNow.toFixed(2)}x`);
           callbacksRef.current.onLiveFrameChange(nextFrame);
@@ -532,7 +536,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
       if (retargeter && modelRoot) {
         if (!isDraggingGizmo) {
-          retargeter.applyFrame(frameRef.current, isPlayingRef.current ? 0.58 : 1.0);
+          retargeter.applyFrame(frameRef.current, isPlayingRef.current ? 0.58 : 1.0, unlockLimitsRef.current);
         }
         modelRoot.updateMatrixWorld(true);
 
@@ -623,9 +627,11 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
   return (
     <div ref={hostRef} className="studio-viewport-3d">
-      <div className="studio-viewport-hud-tl">
-        <span>{dragHudText || 'Drag axes to move, rotate, or stretch · Click joint spheres to select'}</span>
-      </div>
+      {dragHudText && (
+        <div className="studio-viewport-hud-tl">
+          <span>{dragHudText}</span>
+        </div>
+      )}
       <div className="studio-viewport-hud-bl" aria-label="Camera presets">
         <button
           type="button"

@@ -20,7 +20,7 @@ export type StudioJointId =
 
 export type HandSide = 'left' | 'right';
 export type HandTargetMode = 'right' | 'left' | 'both';
-export type HandPresetId = 'open' | 'point' | 'fist' | 'ily' | 'pinch' | 'three' | 'relaxed';
+export type HandPresetId = 'open' | 'point' | 'point_fwd' | 'fist' | 'ily' | 'pinch' | 'three' | 'relaxed';
 
 export interface FingerParam {
   curl: number; // 0 = extended, 1 = curled
@@ -108,12 +108,13 @@ export function avatarToMpDelta(pose: PoseLandmark[] | undefined, dxAvatar: numb
   };
 }
 
-export function mpToAvatarPoint(pose: PoseLandmark[] | undefined, lm: PoseLandmark): THREE.Vector3 {
+export function mpToAvatarPoint(pose: PoseLandmark[] | undefined, lm: PoseLandmark, unlockLimits = false): THREE.Vector3 {
   const { midX, midY, midZ, metricScale } = getPoseMetricFrame(pose);
+  const dz = (lm.z ?? 0) - midZ;
   return new THREE.Vector3(
     (lm.x - midX) * metricScale,
     -(lm.y - midY) * metricScale,
-    -clamp((lm.z ?? 0) - midZ, -1.25, 1.25) * 0.22,
+    -(unlockLimits ? dz : clamp(dz, -1.25, 1.25)) * 0.22,
   );
 }
 
@@ -1021,6 +1022,13 @@ const HAND_PRESET_CURVES: Record<HandPresetId, [FingerParam, FingerParam, Finger
     { curl: 0.98, splay: 0.0 },
     { curl: 0.98, splay: 0.0 },
   ],
+  point_fwd: [
+    { curl: 0.72, splay: -0.06 },
+    { curl: 0.0, splay: 0.0 },
+    { curl: 0.96, splay: 0.0 },
+    { curl: 0.98, splay: 0.0 },
+    { curl: 0.98, splay: 0.0 },
+  ],
   fist: [
     { curl: 0.9, splay: -0.15 },
     { curl: 1.0, splay: 0.0 },
@@ -1060,10 +1068,56 @@ const HAND_PRESET_CURVES: Record<HandPresetId, [FingerParam, FingerParam, Finger
 
 export function applyHandPreset(frame: PoseFrame, side: HandSide, preset: HandPresetId): PoseFrame {
   const existing = extractHandControls(frame, side);
-  return applyHandControls(frame, side, {
+  if (preset !== 'point_fwd') {
+    return applyHandControls(frame, side, {
+      detected: true,
+      scale: existing.scale || 1,
+      fingers: HAND_PRESET_CURVES[preset].map((p) => ({ ...p })) as HandControlsState['fingers'],
+    });
+  }
+
+  // 'point_fwd': orient the hand forward toward the front viewer (-Z in MP, palm down/inward) AND extend index finger
+  const next = cloneFrame(frame);
+  const pose = ensureFramePose(next);
+  const wrIdx = side === 'left' ? 15 : 16;
+  const wrist = cloneLandmark(
+    (isHandDetected(getHandArray(next, side)) ? getHandArray(next, side)![0] : undefined) || pose[wrIdx],
+  );
+  const scale = existing.scale || 1;
+  const palmScaled = clamp(0.095 * scale, 0.06, 0.145);
+
+  const eForward = new THREE.Vector3(0, 0.24, 0.97).normalize();
+  const eThumbEdge = new THREE.Vector3(side === 'right' ? 0.84 : -0.84, 0.54, -0.07).normalize();
+  const rawCross = new THREE.Vector3().crossVectors(eForward, eThumbEdge).normalize();
+  const ePalmOut = (side === 'right' ? rawCross.clone().negate() : rawCross).normalize();
+
+  const writePt = (pLocal: THREE.Vector3): PoseLandmark => ({
+    x: wrist.x + pLocal.x / MP_VIDEO_ASPECT,
+    y: wrist.y - pLocal.y,
+    z: (wrist.z ?? 0) - pLocal.z / MP_VIDEO_ASPECT,
+  });
+
+  const seeded = buildDefaultHand(wrist, side, 'point');
+  seeded[0] = cloneLandmark(wrist);
+  seeded[1] = writePt(
+    eForward.clone().multiplyScalar(0.24 * palmScaled).addScaledVector(eThumbEdge, 0.34 * palmScaled).addScaledVector(ePalmOut, 0.03 * palmScaled),
+  );
+  seeded[5] = writePt(
+    eForward.clone().multiplyScalar(0.96 * palmScaled).addScaledVector(eThumbEdge, 0.25 * palmScaled),
+  );
+  seeded[9] = writePt(eForward.clone().multiplyScalar(1.0 * palmScaled));
+  seeded[13] = writePt(
+    eForward.clone().multiplyScalar(0.96 * palmScaled).addScaledVector(eThumbEdge, -0.19 * palmScaled),
+  );
+  seeded[17] = writePt(
+    eForward.clone().multiplyScalar(0.96 * palmScaled).addScaledVector(eThumbEdge, -0.36 * palmScaled).addScaledVector(ePalmOut, 0.01 * palmScaled),
+  );
+  setHandArray(next, side, seeded);
+
+  return applyHandControls(next, side, {
     detected: true,
-    scale: existing.scale || 1,
-    fingers: HAND_PRESET_CURVES[preset].map((p) => ({ ...p })) as HandControlsState['fingers'],
+    scale,
+    fingers: HAND_PRESET_CURVES.point_fwd.map((p) => ({ ...p })) as HandControlsState['fingers'],
   });
 }
 

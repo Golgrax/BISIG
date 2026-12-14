@@ -52,13 +52,17 @@ function findAnchor(anchor: string | null): HTMLElement | null {
 }
 
 /** Focused walkthrough overlay highlighting target UI controls cleanly. */
-const SpotlightTour: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+const SpotlightTour: React.FC<{ open: boolean; onClose: () => void; steps?: TourStep[] }> = ({
+  open,
+  onClose,
+  steps = STEPS,
+}) => {
   const [step, setStep] = useState(0);
   const [hole, setHole] = useState<Box | null>(null);
   const [isPhone, setIsPhone] = useState(false);
   const bubRef = useRef<HTMLDivElement>(null);
 
-  const visibleSteps = STEPS.filter((s) => !s.anchor || findAnchor(s.anchor));
+  const visibleSteps = steps.filter((s) => !s.anchor || findAnchor(s.anchor));
   const current = visibleSteps[step] ?? visibleSteps[0];
 
   const updatePositions = useCallback(() => {

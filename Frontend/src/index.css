@@ -677,8 +677,8 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  min-height: 385px;
-  max-height: 430px;
+  min-height: 430px;
+  max-height: 485px;
 }
 
 .studio-stage-bar {
@@ -750,7 +750,7 @@
 .studio-canvas-area {
   position: relative;
   flex: 1;
-  min-height: 360px;
+  min-height: 0;
   background: #0c1510;
   display: grid;
   grid-template-columns: 1fr;
@@ -759,6 +759,10 @@
 .studio-canvas-area.is-split {
   grid-template-columns: 1fr 1fr;
   gap: 2px;
+}
+
+.studio-canvas-area.is-split.is-split-sep {
+  grid-template-columns: 0.85fr 1.15fr;
 }
 
 @media (max-width: 780px) {
@@ -776,9 +780,40 @@
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 360px;
+  min-height: 0;
   background: #0c1510;
   overflow: hidden;
+}
+
+.studio-2d-separated {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 2px;
+  background: var(--border);
+}
+
+.studio-2d-hands-col {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2px;
+  height: 100%;
+  min-height: 0;
+}
+
+.studio-2d-pane {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: #0c1510;
+  overflow: hidden;
+}
+
+@media (max-width: 780px) {
+  .studio-2d-separated {
+    grid-template-columns: 1fr;
+  }
 }
 
 .studio-viewport-hud-tl {
@@ -829,6 +864,19 @@
 .studio-hud-btn:hover {
   border-color: var(--green);
   color: #ffffff;
+}
+
+.studio-canvas-area.is-split .studio-viewport-hud-bl {
+  left: 6px;
+}
+
+.studio-canvas-area.is-split .studio-viewport-hud-br {
+  right: 6px;
+}
+
+.studio-canvas-area.is-split .studio-hud-btn {
+  padding: 3px 6px;
+  font-size: 10px;
 }
 
 .studio-ref-pip {

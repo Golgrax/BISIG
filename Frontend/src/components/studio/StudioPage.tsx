@@ -7,6 +7,7 @@ import {
   Check,
   Clipboard,
   ClipboardPaste,
+  Compass,
   Copy,
   Download,
   Film,
@@ -39,6 +40,7 @@ import {
 } from 'lucide-react';
 import type { PoseFrame } from '../artwork/poseRetargeter';
 import { useToast } from '../Toast';
+import SpotlightTour, { type TourStep } from '../SpotlightTour';
 import StudioViewport3D, { type GizmoTool } from './StudioViewport3D';
 import StudioCanvas2D from './StudioCanvas2D';
 import {
@@ -130,9 +132,10 @@ const JOINT_LABELS: { id: StudioJointId; label: string }[] = [
 ];
 
 const FINGER_NAMES = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'] as const;
-const PRESET_LIST: { id: HandPresetId; label: string }[] = [
+const PRESET_LIST: { id: HandPresetId; label: string; tip?: string }[] = [
   { id: 'open', label: 'Open 5' },
-  { id: 'point', label: 'Point (You)' },
+  { id: 'point', label: 'Point (You)', tip: 'Fingers only — keeps existing wrist angle' },
+  { id: 'point_fwd', label: 'Point', tip: 'Orients hand forward toward front + extends index finger' },
   { id: 'fist', label: 'Fist (Sorry)' },
   { id: 'ily', label: 'ILY' },
   { id: 'pinch', label: 'Pinch / O' },
@@ -141,6 +144,39 @@ const PRESET_LIST: { id: HandPresetId; label: string }[] = [
 ];
 
 const QUICK_WORDS = ['you', 'good morning', 'thank you', 'sorry', 'help', 'water'];
+
+const STUDIO_TOUR_STEPS: TourStep[] = [
+  {
+    anchor: null,
+    chapter: 'Studio',
+    title: 'Welcome to the 3D Pose & Sign Studio',
+    body: 'Load an FSL/ASL sign, import a video or JSON file, or record via webcam, then refine body joints, hands, and facial expressions frame-by-frame.',
+  },
+  {
+    anchor: 'studio-viewports',
+    chapter: 'Viewports',
+    title: '3D Rig, Split, and 2D Separated views',
+    body: 'Drag colored axes in 3D or scroll to orbit/zoom. Use Split 3D + 2D or Split 3D + 2D Sep to keep 3D Rig synced live with 2D Body & zoomed Left/Right Hands, or switch to full 2D Separated.',
+  },
+  {
+    anchor: 'studio-toolbar',
+    chapter: 'Gizmo & Rig',
+    title: 'Transform modes, Local space & Unlock Limits',
+    body: 'Press V, G, R, or S for Select, Move, Rotate, or Stretch. Toggle Local/World bone axes, 15° snap, or Unlock Limits to push hands/arms freely forward, back, up, and down without safety clamps.',
+  },
+  {
+    anchor: 'studio-inspector',
+    chapter: 'Hands & Clip',
+    title: 'Handshapes, Expressions & Cleanup',
+    body: 'Use Point (You) to point upward, or Point to aim the palm and index forward. Fine-tune finger curl/splay sliders and run Heal Rotations or Smooth Jitter Pass in the Clip tab.',
+  },
+  {
+    anchor: 'studio-timeline',
+    chapter: 'Timeline',
+    title: 'Multi-frame selection & Tweening',
+    body: 'Edits safely target 1 Frame by default. Hold Shift+Click or Ctrl+Click on timeline cells to batch-edit or delete frames, blend smoothly with Tween A→B, and use unlimited Undo/Redo (Ctrl+Z).',
+  },
+];
 
 interface HistoryEntry {
   frames: PoseFrame[];
@@ -410,7 +446,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const baseFps = 24;
 
   // Viewport & gizmo tools
-  const [viewMode, setViewMode] = useState<'3d' | 'split' | '2d'>('3d');
+  const [viewMode, setViewMode] = useState<'3d' | 'split' | 'split_sep' | '2d' | '2d_sep'>('3d');
   const [gizmoTool, setGizmoTool] = useState<GizmoTool>('translate');
   const [gizmoSpace, setGizmoSpace] = useState<'world' | 'local'>('world');
   const [snapEnabled, setSnapEnabled] = useState<boolean>(false);
@@ -419,6 +455,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [mirrorSymmetry, setMirrorSymmetry] = useState<boolean>(true);
   const [showRig, setShowRig] = useState<boolean>(true);
   const [autoElbowIk, setAutoElbowIk] = useState<boolean>(true);
+  const [unlockLimits, setUnlockLimits] = useState<boolean>(false);
   const [onionSkin, setOnionSkin] = useState<boolean>(true);
 
   // Inspector controls
@@ -438,6 +475,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
     if (selectedJoints.length <= 2) return selectedJoints.join(' + ');
     return `${selectedJoints.length} joints (${selectedJoints[0]}…)`;
   }, [selectedJoints]);
+
+  const [tourOpen, setTourOpen] = useState(false);
 
   // Submission / review modals
   const [loadingWord, setLoadingWord] = useState<boolean>(false);
@@ -1469,12 +1508,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 </span>
               )}
             </div>
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--fg-muted)', marginTop: 3 }}>
-              Load a sign, import a video, record webcam clips, or animate from a blank rig with multi-frame pose tools.
-            </p>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setTourOpen(true)}>
+              <Compass size={15} aria-hidden="true" /> Quick guide
+            </button>
             {user?.isAdmin && (
               <button
                 type="button"
@@ -1702,7 +1741,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       {/* Main Workbench Grid: Tool Strip + Viewport + Right Inspector */}
       <div className="studio-workbench">
         {/* Left Vertical Mode Toolbar */}
-        <aside className="studio-left-tools card" aria-label="Transform tools">
+        <aside className="studio-left-tools card" aria-label="Transform tools" data-tour="studio-toolbar">
           <button
             type="button"
             className={`studio-tool-btn${gizmoTool === 'select' ? ' is-active' : ''}`}
@@ -1814,7 +1853,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         </aside>
 
         {/* Center Interactive Stage */}
-        <section className="studio-stage-card card">
+        <section className="studio-stage-card card" data-tour="studio-viewports">
           <div className="studio-stage-bar">
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <div className="bsg-seg" role="group" aria-label="Viewport layout">
@@ -1824,8 +1863,24 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 <button type="button" aria-pressed={viewMode === 'split'} onClick={() => setViewMode('split')}>
                   Split 3D + 2D
                 </button>
+                <button
+                  type="button"
+                  title="Side-by-side 3D Avatar synced live with Separated 2D Body & Zoomed Hands"
+                  aria-pressed={viewMode === 'split_sep'}
+                  onClick={() => setViewMode('split_sep')}
+                >
+                  Split 3D + 2D Sep
+                </button>
                 <button type="button" aria-pressed={viewMode === '2d'} onClick={() => setViewMode('2d')}>
                   2D Landmarks
+                </button>
+                <button
+                  type="button"
+                  title="Separate 2D Body Pose, Zoomed Right Hand, and Zoomed Left Hand panels"
+                  aria-pressed={viewMode === '2d_sep'}
+                  onClick={() => setViewMode('2d_sep')}
+                >
+                  2D Separated
                 </button>
               </div>
               {refVideoUrl && (
@@ -1936,11 +1991,28 @@ const StudioPage: React.FC<StudioPageProps> = ({
               >
                 Mirror Sync
               </button>
+              <button
+                type="button"
+                className={`studio-mini-pill${unlockLimits ? ' is-on' : ''}`}
+                aria-pressed={unlockLimits}
+                title="Unlock range, Z depth, cuff angle, and body-avoidance clamps so hands can move freely forward, back, up, down, or close to chest"
+                onClick={() => setUnlockLimits((v) => !v)}
+              >
+                Unlock Limits
+              </button>
             </div>
           </div>
 
-          <div className={`studio-canvas-area${viewMode === 'split' ? ' is-split' : ''}`}>
-            {viewMode !== '2d' && (
+          <div
+            className={`studio-canvas-area${
+              viewMode === 'split'
+                ? ' is-split'
+                : viewMode === 'split_sep'
+                  ? ' is-split is-split-sep'
+                  : ''
+            }`}
+          >
+            {viewMode !== '2d' && viewMode !== '2d_sep' && (
               <StudioViewport3D
                 frame={currentFrame}
                 isPlaying={isPlaying}
@@ -1949,6 +2021,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 gizmoSpace={gizmoSpace}
                 snapEnabled={snapEnabled}
                 mirrorSymmetry={mirrorSymmetry}
+                unlockLimits={unlockLimits}
                 showRig={showRig}
                 autoElbowIk={autoElbowIk}
                 onSelectJoint={handleSelectJoint}
@@ -1963,6 +2036,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 prevFrame={safeIdx > 1 ? frames[safeIdx - 2] : frames[0]}
                 nextFrame={safeIdx + 2 < frames.length ? frames[safeIdx + 2] : frames[frames.length - 1]}
                 onionSkin={onionSkin}
+                unlockLimits={unlockLimits}
+                layout={viewMode === '2d_sep' || viewMode === 'split_sep' ? 'separated' : 'combined'}
+                selectedJoints={selectedJoints}
+                onSelectJoint={handleSelectJoint}
                 onLiveFrameChange={handleLiveFrameEdit}
                 onBeginStroke={() => beginStroke('Drag 2D landmark')}
                 onEndStroke={endStroke}
@@ -1989,7 +2066,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         </section>
 
         {/* Right Inspector Panel */}
-        <aside className="studio-inspector card">
+        <aside className="studio-inspector card" data-tour="studio-inspector">
           <div className="bsg-seg studio-inspector-tabs" role="tablist">
             <button type="button" aria-pressed={inspectorTab === 'hand'} onClick={() => setInspectorTab('hand')}>
               <Hand size={13} aria-hidden="true" /> Hands
@@ -2073,6 +2150,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                         key={p.id}
                         type="button"
                         className="bsg-chip"
+                        title={p.tip}
                         onClick={() => {
                           setHandDraft(null);
                           applyScopedUpdater(`${p.label} preset`, (f) => {
@@ -2721,7 +2799,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       </div>
 
       {/* Bottom Roblox/Blender Style Timeline & Dopesheet */}
-      <section className="studio-timeline card" aria-label="Animation timeline and dopesheet">
+      <section className="studio-timeline card" aria-label="Animation timeline and dopesheet" data-tour="studio-timeline">
         <div className="studio-timeline-toolbar">
           <div className="studio-transport">
             <button type="button" className="btn btn-ghost btn-sm" title="First frame" onClick={() => { setIsPlaying(false); dispatch({ type: 'SET_FRAME_IDX', idx: 0 }); }}>
@@ -3100,6 +3178,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           </div>
         </div>
       )}
+      <SpotlightTour open={tourOpen} onClose={() => setTourOpen(false)} steps={STUDIO_TOUR_STEPS} />
     </div>
   );
 };
