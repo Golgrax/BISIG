@@ -64,7 +64,8 @@ export function cloneFrames(frames: PoseFrame[]): PoseFrame[] {
 
 /** Creates pure 33 MediaPipe body landmarks without recursing into hand builders. */
 export function createNeutralPoseLandmarks(): PoseLandmark[] {
-  const pose: PoseLandmark[] = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.99 }));
+  // Keep unused placeholders (such as lower legs) hidden instead of visible at center (0.5, 0.5)
+  const pose: PoseLandmark[] = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, z: 0, visibility: 0.05 }));
   pose[0] = { x: 0.5, y: 0.19, z: -0.04, visibility: 0.99 };
   pose[2] = { x: 0.515, y: 0.175, z: -0.04, visibility: 0.99 };
   pose[5] = { x: 0.485, y: 0.175, z: -0.04, visibility: 0.99 };
@@ -83,6 +84,10 @@ export function createNeutralPoseLandmarks(): PoseLandmark[] {
 
   pose[23] = { x: 0.57, y: 0.72, z: 0.02, visibility: 0.99 };
   pose[24] = { x: 0.43, y: 0.72, z: 0.02, visibility: 0.99 };
+  pose[25] = { x: 0.57, y: 0.96, z: 0.02, visibility: 0.05 };
+  pose[26] = { x: 0.43, y: 0.96, z: 0.02, visibility: 0.05 };
+  pose[27] = { x: 0.57, y: 1.18, z: 0.02, visibility: 0.05 };
+  pose[28] = { x: 0.43, y: 1.18, z: 0.02, visibility: 0.05 };
   return pose;
 }
 
@@ -1225,10 +1230,10 @@ export function ensureNeutralFace(frame: PoseFrame): PoseLandmark[] {
   return face;
 }
 
-/** Backfills a neutral anatomical face on any frame missing face landmarks without altering frames that have one. */
+/** Backfills a neutral anatomical face only when null/undefined (preserves explicitly hidden face: []). */
 export function ensureClipFaces(frames: PoseFrame[]): PoseFrame[] {
   return frames.map((f) => {
-    if (f.face && f.face.length >= 468) return f;
+    if (Array.isArray(f.face)) return f;
     const copy = cloneFrame(f);
     ensureNeutralFace(copy);
     return copy;
@@ -1920,6 +1925,88 @@ export function applyMultiJointStretch(frame: PoseFrame, joints: StudioJointId[]
   let out = frame;
   for (const jId of unique) {
     out = stretchJointScale(out, jId, factor);
+  }
+  return out;
+}
+
+export type StudioPartId = 'legs' | 'hips' | 'face' | 'left_hand' | 'right_hand' | 'left_arm' | 'right_arm' | 'torso';
+
+export const STUDIO_VISIBILITY_PARTS: { id: StudioPartId; label: string }[] = [
+  { id: 'legs', label: 'Legs' },
+  { id: 'hips', label: 'Hips' },
+  { id: 'face', label: 'Face' },
+  { id: 'left_hand', label: 'L Hand' },
+  { id: 'right_hand', label: 'R Hand' },
+  { id: 'left_arm', label: 'L Arm' },
+  { id: 'right_arm', label: 'R Arm' },
+  { id: 'torso', label: 'Torso' },
+];
+
+const PART_POSE_INDICES: Record<'legs' | 'hips' | 'left_arm' | 'right_arm' | 'torso', number[]> = {
+  legs: [25, 26, 27, 28, 29, 30, 31, 32],
+  hips: [23, 24],
+  left_arm: [13, 15],
+  right_arm: [14, 16],
+  torso: [11, 12, 23, 24],
+};
+
+/** Checks whether a skeleton part is currently hidden on `frame`. */
+export function isStudioPartHidden(frame: PoseFrame, part: StudioPartId): boolean {
+  const pose = frame.pose || [];
+  if (part === 'face') return !frame.face || frame.face.length < 468;
+  if (part === 'left_hand') return !isHandDetected(frame.left_hand);
+  if (part === 'right_hand') return !isHandDetected(frame.right_hand);
+  const indices = PART_POSE_INDICES[part];
+  return indices.every((idx) => !pose[idx] || (pose[idx].visibility ?? 1) < 0.5);
+}
+
+/** Hides or shows a skeleton part on `frame`; `face` uses explicit `[]` so backends respect intentional hiding. */
+export function setStudioPartHidden(frame: PoseFrame, part: StudioPartId, hidden: boolean): PoseFrame {
+  const next = cloneFrame(frame);
+  const pose = ensureFramePose(next);
+
+  if (part === 'face') {
+    if (hidden) {
+      next.face = [];
+    } else if (!next.face || next.face.length < 468) {
+      next.face = undefined;
+      ensureNeutralFace(next);
+    }
+    return next;
+  }
+
+  if (part === 'left_hand' || part === 'right_hand') {
+    const side: HandSide = part === 'left_hand' ? 'left' : 'right';
+    const wrIdx = side === 'left' ? 15 : 16;
+    if (hidden) {
+      if (side === 'left') next.left_hand = undefined;
+      else next.right_hand = undefined;
+    } else if (!isHandDetected(getHandArray(next, side))) {
+      setHandArray(next, side, buildDefaultHand(pose[wrIdx], side, 'relaxed'));
+    }
+    return next;
+  }
+
+  const vis = hidden ? (part === 'legs' ? 0.05 : 0.01) : 0.99;
+  for (const idx of PART_POSE_INDICES[part]) {
+    if (pose[idx]) pose[idx].visibility = vis;
+  }
+  if (hidden && part === 'left_arm') next.left_hand = undefined;
+  if (hidden && part === 'right_arm') next.right_hand = undefined;
+  if (!hidden && part === 'left_arm' && !isHandDetected(next.left_hand)) {
+    next.left_hand = buildDefaultHand(pose[15], 'left', 'relaxed');
+  }
+  if (!hidden && part === 'right_arm' && !isHandDetected(next.right_hand)) {
+    next.right_hand = buildDefaultHand(pose[16], 'right', 'relaxed');
+  }
+  return next;
+}
+
+/** Restores standard visible upper-body, face, and both hands (keeping knees/feet legs hidden). */
+export function restoreAllPartsVisible(frame: PoseFrame): PoseFrame {
+  let out = cloneFrame(frame);
+  for (const part of ['torso', 'hips', 'left_arm', 'right_arm', 'face'] as StudioPartId[]) {
+    out = setStudioPartHidden(out, part, false);
   }
   return out;
 }

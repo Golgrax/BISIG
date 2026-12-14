@@ -10,6 +10,8 @@ import {
   Compass,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   Film,
   FlipHorizontal2,
   Hand,
@@ -72,6 +74,10 @@ import {
   reverseSequence,
   rollHandLocal,
   smoothTimelineFrames,
+  STUDIO_VISIBILITY_PARTS,
+  isStudioPartHidden,
+  restoreAllPartsVisible,
+  setStudioPartHidden,
   tweenAllMarkedKeyframes,
   type FaceControlsState,
   type FrameEditScope,
@@ -2659,6 +2665,70 @@ const StudioPage: React.FC<StudioPageProps> = ({
 
             {inspectorTab === 'clip' && (
               <div className="studio-insp-stack">
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <span className="bsg-label" style={{ margin: 0 }}>
+                      Hide / Show Parts ({editScope === 'all' ? 'Word' : editScope === 'selected' ? `${validSelectedFrames.length}f` : editScope === 'range' ? 'A–B' : 'Frame'})
+                    </span>
+                    <div className="bsg-seg" role="group" aria-label="Visibility target scope">
+                      <button
+                        type="button"
+                        aria-pressed={editScope === 'single'}
+                        style={{ fontSize: 10, padding: '2px 6px' }}
+                        onClick={() => setEditScope('single')}
+                      >
+                        Frame
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={editScope === 'selected'}
+                        style={{ fontSize: 10, padding: '2px 6px' }}
+                        onClick={() => setEditScope('selected')}
+                      >
+                        Sel ({validSelectedFrames.length})
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={editScope === 'all'}
+                        style={{ fontSize: 10, padding: '2px 6px' }}
+                        onClick={() => setEditScope('all')}
+                      >
+                        Whole Word
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                    {STUDIO_VISIBILITY_PARTS.map((p) => {
+                      const hidden = isStudioPartHidden(currentFrame, p.id);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className={`bsg-chip${hidden ? ' is-active' : ''}`}
+                          aria-pressed={hidden}
+                          title={`${hidden ? 'Show' : 'Hide'} ${p.label} on ${editScope === 'all' ? 'every frame in this word' : 'selected scope'}`}
+                          onClick={() => {
+                            const nextHidden = !hidden;
+                            applyScopedUpdater(`${nextHidden ? 'Hide' : 'Show'} ${p.label}`, (f) =>
+                              setStudioPartHidden(f, p.id, nextHidden),
+                            );
+                          }}
+                        >
+                          {hidden ? <EyeOff size={11} aria-hidden="true" style={{ marginRight: 4 }} /> : <Eye size={11} aria-hidden="true" style={{ marginRight: 4 }} />}
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => applyScopedUpdater('Restore visible body parts', (f) => restoreAllPartsVisible(f))}
+                  >
+                    <Eye size={13} aria-hidden="true" /> Show Upper Body + Face
+                  </button>
+                </div>
+
                 <div className="studio-slider-row">
                   <div className="studio-slider-head">
                     <span>Resample Speed (Bake)</span>

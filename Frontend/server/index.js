@@ -1201,7 +1201,7 @@ const compactStudioFrames = (rawFrames) => {
       pose: roundLandmarkList(frame.pose),
       left_hand: roundLandmarkList(frame.left_hand),
       right_hand: roundLandmarkList(frame.right_hand),
-      face: roundLandmarkList(frame.face),
+      face: Array.isArray(frame.face) && frame.face.length === 0 ? [] : roundLandmarkList(frame.face),
     });
   }
   if (cleaned.length === 0) {

@@ -241,7 +241,7 @@ const StudioCanvas2D: React.FC<StudioCanvas2DProps> = ({
         POSE_LINKS.forEach(([a, b]) => {
           const pA = f.pose![a];
           const pB = f.pose![b];
-          if (!pA || !pB) return;
+          if (!pA || !pB || (pA.visibility ?? 1) < 0.5 || (pB.visibility ?? 1) < 0.5) return;
           ctx.moveTo(mapX(pA.x), mapY(pA.y));
           ctx.lineTo(mapX(pB.x), mapY(pB.y));
         });
@@ -252,8 +252,11 @@ const StudioCanvas2D: React.FC<StudioCanvas2DProps> = ({
           EDITABLE_POSE_INDICES.forEach((idx) => {
             const lm = f.pose![idx];
             if (!lm) return;
+            const hiddenPt = (lm.visibility ?? 1) < 0.5;
             const jId = POSE_TO_JOINT[idx];
             const isSel = Boolean(jId && selSet.has(jId));
+            ctx.save();
+            ctx.globalAlpha = hiddenPt ? 0.25 : ctx.globalAlpha;
             ctx.fillStyle = isSel ? '#ffffff' : idx === 0 ? '#fbbf24' : '#7ee787';
             ctx.strokeStyle = isSel ? '#2ea043' : '#0c1510';
             ctx.lineWidth = isSel ? 2.4 : 1.5;
@@ -261,6 +264,7 @@ const StudioCanvas2D: React.FC<StudioCanvas2DProps> = ({
             ctx.arc(mapX(lm.x), mapY(lm.y), isSel ? 7 : 5.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
+            ctx.restore();
           });
         }
       }

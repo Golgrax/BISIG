@@ -198,7 +198,7 @@ def compact_skeleton_frames(frames):
             "pose": _round_landmarks(f.get("pose")),
             "left_hand": _round_landmarks(f.get("left_hand")),
             "right_hand": _round_landmarks(f.get("right_hand")),
-            "face": _round_landmarks(f.get("face")),
+            "face": [] if isinstance(f.get("face"), list) and len(f["face"]) == 0 else _round_landmarks(f.get("face")),
         })
     if not cleaned:
         raise ValueError("No valid skeleton frames provided")
@@ -245,10 +245,17 @@ def backfill_missing_faces(frames):
     for frame in frames:
         if not isinstance(frame, dict):
             continue
-        cur_face = frame.get("face")
-        if isinstance(cur_face, list) and len(cur_face) >= 468:
-            continue
         pose = frame.get("pose") or []
+        # Hide legacy Blank Rig unused leg placeholders sitting at center (0.5, 0.5)
+        if isinstance(pose, list) and len(pose) >= 29:
+            leg_targets = {25: (0.57, 0.96), 26: (0.43, 0.96), 27: (0.57, 1.18), 28: (0.43, 1.18)}
+            for l_idx, (lx, ly) in leg_targets.items():
+                pt = pose[l_idx]
+                if isinstance(pt, dict) and abs(float(pt.get("x", 0)) - 0.5) < 1e-4 and abs(float(pt.get("y", 0)) - 0.5) < 1e-4:
+                    pt["x"], pt["y"], pt["visibility"] = lx, ly, 0.05
+        cur_face = frame.get("face")
+        if isinstance(cur_face, list):
+            continue
         nose = pose[0] if len(pose) > 0 and isinstance(pose[0], dict) else {"x": 0.5, "y": 0.19, "z": -0.04}
         lsh = pose[11] if len(pose) > 11 and isinstance(pose[11], dict) else None
         rsh = pose[12] if len(pose) > 12 and isinstance(pose[12], dict) else None
