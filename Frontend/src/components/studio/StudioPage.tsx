@@ -54,6 +54,7 @@ import {
   cloneFrame,
   cloneFrames,
   computeScopeWeights,
+  copyHandShapeToIndices,
   copyHandShapeToRange,
   createNeutralPoseFrame,
   createNeutralSequence,
@@ -154,6 +155,7 @@ type TimelineAction =
   | { type: 'SET_FRAME_IDX'; idx: number }
   | { type: 'STEP_FRAME_PLAY'; loop: boolean; onStopPlay: () => void }
   | { type: 'TOGGLE_KEYFRAME'; idx: number }
+  | { type: 'TOGGLE_KEYFRAMES_BATCH'; indices: number[] }
   | { type: 'UNDO' }
   | { type: 'REDO' };
 
@@ -250,6 +252,21 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
         keyframes: nextKf,
       };
     }
+    case 'TOGGLE_KEYFRAMES_BATCH': {
+      const valid = action.indices.filter((i) => i >= 0 && i < state.frames.length);
+      if (valid.length === 0) return state;
+      const kfSet = new Set(state.keyframes);
+      const allMarked = valid.every((i) => kfSet.has(i));
+      if (allMarked) {
+        for (const i of valid) kfSet.delete(i);
+      } else {
+        for (const i of valid) kfSet.add(i);
+      }
+      return {
+        ...state,
+        keyframes: Array.from(kfSet).sort((a, b) => a - b),
+      };
+    }
     case 'UNDO': {
       if (state.past.length === 0) return state;
       const prevEntry = state.past[state.past.length - 1];
@@ -328,7 +345,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [tweenAnchorB, setTweenAnchorB] = useState<number>(27);
   const [copiedPose, setCopiedPose] = useState<PoseFrame | null>(null);
 
-  // Edit scope: applies edits to 1 frame, feathered neighbor curve (Proportional O), Range A-B, or All Frames!
+  // Multi-frame dopesheet selection (Shift+Click range, Ctrl/Cmd+Click toggle)
+  const [selectedFrames, setSelectedFrames] = useState<number[]>([0]);
+  const [frameAnchorIdx, setFrameAnchorIdx] = useState<number>(0);
+  const validSelectedFrames = useMemo(() => {
+    const clean = selectedFrames.filter((i) => i >= 0 && i < frames.length);
+    return clean.length > 0 ? clean : [safeIdx];
+  }, [selectedFrames, frames.length, safeIdx]);
+  const selectedFrameSet = useMemo(() => new Set(validSelectedFrames), [validSelectedFrames]);
+
+  // Edit scope: applies edits to 1 frame, feathered neighbor curve (Proportional O), Selected frames, Range A-B, or All Frames!
   const [editScope, setEditScope] = useState<FrameEditScope>('feather');
   const [featherRadius, setFeatherRadius] = useState<number>(6);
 
@@ -472,7 +498,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
   /** Propagates a live edit of `currentFrame` cleanly across the active `editScope`. */
   const handleLiveFrameEdit = useCallback(
     (updatedCurrentFrame: PoseFrame) => {
-      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames);
       const s = strokeRef.current;
       if (s) {
         const propagated = applyWeightedDeltaToSequence(s.baselineFrames, s.baseFrame, updatedCurrentFrame, weights);
@@ -487,13 +513,13 @@ const StudioPage: React.FC<StudioPageProps> = ({
         });
       }
     },
-    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, currentFrame, selectedJointsLabel],
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames, currentFrame, selectedJointsLabel],
   );
 
   /** Atomic multi-frame or single-frame transformation with clean 1-step Undo entry. */
   const applyScopedUpdater = useCallback(
     (label: string, updater: (frame: PoseFrame, weight: number, idx: number) => PoseFrame) => {
-      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+      const weights = computeScopeWeights(frames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames);
       const nextFrames = frames.map((orig, i) => {
         const w = weights[i] ?? 0;
         if (w <= 1e-4) return orig;
@@ -506,7 +532,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         label,
       });
     },
-    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius],
+    [frames, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames],
   );
 
   // Load skeleton for a word or multi-word phrase from VM2
@@ -535,6 +561,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
           });
           setTweenAnchorA(0);
           setTweenAnchorB(data.frames.length - 1);
+          setSelectedFrames([0]);
+          setFrameAnchorIdx(0);
           setSourceType('manual');
           setRefVideoUrl(data.url || data.remote_url || `/videos/${encodeURIComponent(clean)}.mp4`);
           const note = data.source === 'phrase_combined' ? ' • full phrase' : data.source === 'video_reextracted' ? ' • refreshed MP4' : '';
@@ -551,6 +579,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
           });
           setTweenAnchorA(0);
           setTweenAnchorB(fresh.length - 1);
+          setSelectedFrames([0]);
+          setFrameAnchorIdx(0);
           setSourceType('blank');
           setRefVideoUrl(`/videos/${encodeURIComponent(clean)}.mp4`);
         }
@@ -591,6 +621,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
           });
           setTweenAnchorA(0);
           setTweenAnchorB(e.frames.length - 1);
+          setSelectedFrames([0]);
+          setFrameAnchorIdx(0);
           setRefVideoUrl(`/videos/${encodeURIComponent(e.word)}.mp4`);
           setQueueModalOpen(false);
           toast.info(`Inspecting edit #${e.id} by ${e.username} for "${e.word}"`);
@@ -672,6 +704,13 @@ const StudioPage: React.FC<StudioPageProps> = ({
         dispatch({ type: 'REDO' });
         return;
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelectedFrames(frames.map((_, i) => i));
+        setFrameAnchorIdx(0);
+        setEditScope('selected');
+        return;
+      }
 
       if (e.key === ' ') {
         e.preventDefault();
@@ -679,11 +718,33 @@ const StudioPage: React.FC<StudioPageProps> = ({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         setIsPlaying(false);
-        dispatch({ type: 'SET_FRAME_IDX', idx: safeIdx + 1 });
+        const target = Math.min(Math.max(0, frames.length - 1), safeIdx + 1);
+        dispatch({ type: 'SET_FRAME_IDX', idx: target });
+        if (e.shiftKey) {
+          const lo = Math.min(frameAnchorIdx, target);
+          const hi = Math.max(frameAnchorIdx, target);
+          const range = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+          setSelectedFrames(range);
+          if (range.length >= 2) setEditScope('selected');
+        } else {
+          setSelectedFrames([target]);
+          setFrameAnchorIdx(target);
+        }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setIsPlaying(false);
-        dispatch({ type: 'SET_FRAME_IDX', idx: safeIdx - 1 });
+        const target = Math.max(0, safeIdx - 1);
+        dispatch({ type: 'SET_FRAME_IDX', idx: target });
+        if (e.shiftKey) {
+          const lo = Math.min(frameAnchorIdx, target);
+          const hi = Math.max(frameAnchorIdx, target);
+          const range = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+          setSelectedFrames(range);
+          if (range.length >= 2) setEditScope('selected');
+        } else {
+          setSelectedFrames([target]);
+          setFrameAnchorIdx(target);
+        }
       } else if (e.key.toLowerCase() === 'g') {
         setGizmoTool('translate');
       } else if (e.key.toLowerCase() === 'r') {
@@ -695,12 +756,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
       } else if (e.key.toLowerCase() === 'o') {
         setEditScope((prev) => (prev === 'feather' ? 'single' : 'feather'));
       } else if (e.key.toLowerCase() === 'k') {
-        dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx });
+        if (validSelectedFrames.length > 1) {
+          dispatch({ type: 'TOGGLE_KEYFRAMES_BATCH', indices: validSelectedFrames });
+        } else {
+          dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [safeIdx, importModalOpen, webcamModalOpen, queueModalOpen]);
+  }, [safeIdx, frames, frameAnchorIdx, validSelectedFrames, importModalOpen, webcamModalOpen, queueModalOpen]);
 
   // Live extracted controls + interactive pointer drag drafts (eliminates slider snap-back!)
   const inspectHandSide: HandSide = useMemo(() => {
@@ -744,11 +809,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
     setHandDraft(nextCtrls);
     const baseState = strokeRef.current;
     const refFrames = baseState ? baseState.baselineFrames : frames;
-    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames);
     const partialSet = patch?.fingerIndices ? new Set(patch.fingerIndices) : null;
 
     const applySideWithWeight = (src: PoseFrame, side: HandSide, w: number): PoseFrame => {
-      if (!partialSet && !patch?.patchScale && (w >= 0.98 || editScope === 'range' || editScope === 'all')) {
+      if (!partialSet && !patch?.patchScale && (w >= 0.98 || editScope === 'selected' || editScope === 'range' || editScope === 'all')) {
         return applyHandControls(src, side, nextCtrls);
       }
       const origC = extractHandControls(src, side);
@@ -786,12 +851,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
     setFaceDraft(nextFace);
     const baseState = strokeRef.current;
     const refFrames = baseState ? baseState.baselineFrames : frames;
-    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius);
+    const weights = computeScopeWeights(refFrames.length, safeIdx, editScope, tweenAnchorA, tweenAnchorB, featherRadius, validSelectedFrames);
 
     const updatedFrames = refFrames.map((orig, i) => {
       const w = weights[i] ?? 0;
       if (w <= 1e-4) return orig;
-      if (w >= 0.98 || editScope === 'range' || editScope === 'all') {
+      if (w >= 0.98 || editScope === 'selected' || editScope === 'range' || editScope === 'all') {
         return applyFaceControls(orig, nextFace);
       }
       const origF = extractFaceControls(orig);
@@ -825,7 +890,66 @@ const StudioPage: React.FC<StudioPageProps> = ({
     return sum / arr.length;
   }, [selectedFingers, handCtrls.fingers]);
 
-  // Timeline ops
+  // Timeline & multi-frame Shift/Ctrl selection ops
+  const handleFrameCellClick = (
+    idx: number,
+    mod?: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean },
+  ) => {
+    setIsPlaying(false);
+    const shift = Boolean(mod?.shiftKey);
+    const ctrl = Boolean(mod?.ctrlKey || mod?.metaKey);
+
+    if (shift && ctrl) {
+      const lo = Math.min(frameAnchorIdx, idx);
+      const hi = Math.max(frameAnchorIdx, idx);
+      const merged = new Set(validSelectedFrames);
+      for (let i = lo; i <= hi; i++) merged.add(i);
+      const nextSel = Array.from(merged).sort((a, b) => a - b);
+      setSelectedFrames(nextSel);
+      dispatch({ type: 'SET_FRAME_IDX', idx });
+      if (nextSel.length >= 2) setEditScope('selected');
+      return;
+    }
+
+    if (shift) {
+      const lo = Math.min(frameAnchorIdx, idx);
+      const hi = Math.max(frameAnchorIdx, idx);
+      const nextSel = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+      setSelectedFrames(nextSel);
+      dispatch({ type: 'SET_FRAME_IDX', idx });
+      if (nextSel.length >= 2) setEditScope('selected');
+      return;
+    }
+
+    if (ctrl) {
+      const exists = selectedFrameSet.has(idx);
+      if (exists) {
+        if (validSelectedFrames.length <= 1) {
+          dispatch({ type: 'SET_FRAME_IDX', idx });
+          return;
+        }
+        const nextSel = validSelectedFrames.filter((f) => f !== idx);
+        setSelectedFrames(nextSel);
+        if (safeIdx === idx) {
+          dispatch({ type: 'SET_FRAME_IDX', idx: nextSel[nextSel.length - 1] });
+        }
+        if (nextSel.length === 1) setFrameAnchorIdx(nextSel[0]);
+      } else {
+        const nextSel = [...validSelectedFrames, idx].sort((a, b) => a - b);
+        setSelectedFrames(nextSel);
+        setFrameAnchorIdx(idx);
+        dispatch({ type: 'SET_FRAME_IDX', idx });
+        if (nextSel.length >= 2) setEditScope('selected');
+      }
+      return;
+    }
+
+    // Plain click
+    setSelectedFrames([idx]);
+    setFrameAnchorIdx(idx);
+    dispatch({ type: 'SET_FRAME_IDX', idx });
+  };
+
   const insertFrameAfter = () => {
     const next = frames.slice();
     next.splice(safeIdx + 1, 0, cloneFrame(currentFrame));
@@ -836,21 +960,30 @@ const StudioPage: React.FC<StudioPageProps> = ({
       markKeyframe: safeIdx + 1,
       label: 'Duplicate frame',
     });
+    setSelectedFrames([safeIdx + 1]);
+    setFrameAnchorIdx(safeIdx + 1);
   };
 
-  const deleteCurrentFrame = () => {
-    if (frames.length <= 2) {
+  const deleteSelectedFrames = () => {
+    const targets =
+      validSelectedFrames.length > 1 || editScope === 'selected' ? validSelectedFrames : [safeIdx];
+    const targetSet = new Set(targets);
+    const remaining = frames.length - targetSet.size;
+    if (remaining < 2) {
       toast.info('Animation must keep at least 2 frames.');
       return;
     }
-    const next = frames.slice();
-    next.splice(safeIdx, 1);
+    const next = frames.filter((_, i) => !targetSet.has(i));
+    const fallbackIdx = Math.min(targets[0] ?? safeIdx, next.length - 1);
     dispatch({
       type: 'APPLY_MUTATION',
       nextFrames: next,
-      nextIdx: Math.min(safeIdx, next.length - 1),
-      label: 'Delete frame',
+      nextIdx: fallbackIdx,
+      label: targetSet.size > 1 ? `Delete ${targetSet.size} frames` : 'Delete frame',
     });
+    setSelectedFrames([fallbackIdx]);
+    setFrameAnchorIdx(fallbackIdx);
+    if (targetSet.size > 1) toast.info(`Deleted ${targetSet.size} selected frames.`);
   };
 
   const handleTweenRange = (easing: 'linear' | 'easeInOut') => {
@@ -898,6 +1031,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
     });
     setTweenAnchorA(0);
     setTweenAnchorB(sliced.length - 1);
+    setSelectedFrames([0]);
+    setFrameAnchorIdx(0);
     toast.success(`Trimmed clip to ${sliced.length} frames.`);
   };
 
@@ -1061,6 +1196,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
       setSourceType('video_import');
       setTweenAnchorA(0);
       setTweenAnchorB(Math.max(1, anchored.length - 1));
+      setSelectedFrames([0]);
+      setFrameAnchorIdx(0);
       setImportModalOpen(false);
       setImportProgress({ active: false, pct: 100, frames: anchored.length, error: '' });
       toast.success(`Imported ${anchored.length} tracked frames from ${file.name}`);
@@ -1200,6 +1337,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
     setSourceType('webcam');
     setTweenAnchorA(0);
     setTweenAnchorB(cleanFrames.length - 1);
+    setSelectedFrames([0]);
+    setFrameAnchorIdx(0);
     stopWebcamSession();
     setWebcamModalOpen(false);
     toast.success(`Loaded ${cleanFrames.length} recorded frames into timeline!`);
@@ -1306,6 +1445,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 });
                 setTweenAnchorA(0);
                 setTweenAnchorB(fresh.length - 1);
+                setSelectedFrames([0]);
+                setFrameAnchorIdx(0);
                 setSourceType('blank');
                 setActiveReviewEdit(null);
                 toast.info('Reset to 28-frame neutral timeline.');
@@ -1564,6 +1705,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
               </button>
               <button
                 type="button"
+                title="Edit multiple selected frames (Shift+Click for range, Ctrl/Cmd+Click to toggle frames)"
+                aria-pressed={editScope === 'selected'}
+                onClick={() => setEditScope('selected')}
+              >
+                Selected ({validSelectedFrames.length})
+              </button>
+              <button
+                type="button"
                 title="Apply edits across Anchor A to B"
                 aria-pressed={editScope === 'range'}
                 onClick={() => setEditScope('range')}
@@ -1719,30 +1868,49 @@ const StudioPage: React.FC<StudioPageProps> = ({
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
-                    title="Copy this handshape across Anchor A to B without erasing arm movement"
+                    title={
+                      validSelectedFrames.length >= 2 || editScope === 'selected'
+                        ? 'Copy this handshape onto every selected frame without erasing arm movement'
+                        : 'Copy this handshape across Anchor A to B without erasing arm movement'
+                    }
                     onClick={() => {
-                      const a = Math.min(tweenAnchorA, tweenAnchorB);
-                      const b = Math.max(tweenAnchorA, tweenAnchorB);
-                      let next = frames;
-                      for (const side of targetHandSides) {
-                        next = copyHandShapeToRange(next, a, b, currentFrame, side);
+                      if (validSelectedFrames.length >= 2 || editScope === 'selected') {
+                        let next = frames;
+                        for (const side of targetHandSides) {
+                          next = copyHandShapeToIndices(next, validSelectedFrames, currentFrame, side);
+                        }
+                        dispatch({
+                          type: 'APPLY_MUTATION',
+                          nextFrames: next,
+                          label: `Copy handshape → ${validSelectedFrames.length} frames`,
+                        });
+                        toast.success(`Applied ${handTarget === 'both' ? 'both hands' : handTarget} handshape to ${validSelectedFrames.length} selected frames`);
+                      } else {
+                        const a = Math.min(tweenAnchorA, tweenAnchorB);
+                        const b = Math.max(tweenAnchorA, tweenAnchorB);
+                        let next = frames;
+                        for (const side of targetHandSides) {
+                          next = copyHandShapeToRange(next, a, b, currentFrame, side);
+                        }
+                        dispatch({
+                          type: 'APPLY_MUTATION',
+                          nextFrames: next,
+                          label: `Copy handshape ${a + 1}→${b + 1}`,
+                        });
+                        toast.success(`Applied ${handTarget === 'both' ? 'both hands' : handTarget} handshape to frames ${a + 1}–${b + 1}`);
                       }
-                      dispatch({
-                        type: 'APPLY_MUTATION',
-                        nextFrames: next,
-                        label: `Copy handshape ${a + 1}→${b + 1}`,
-                      });
-                      toast.success(`Applied ${handTarget === 'both' ? 'both hands' : handTarget} handshape to frames ${a + 1}–${b + 1}`);
                     }}
                   >
-                    Apply → A–B
+                    {validSelectedFrames.length >= 2 || editScope === 'selected'
+                      ? `Apply → Sel (${validSelectedFrames.length})`
+                      : 'Apply → A–B'}
                   </button>
                 </div>
 
                 {/* Quick Hand Presets */}
                 <div>
                   <span className="bsg-label" style={{ marginBottom: 5 }}>
-                    Quick Handshapes ({editScope === 'all' ? 'All frames' : editScope === 'range' ? 'A–B' : editScope === 'feather' ? `±${featherRadius}` : 'Frame'})
+                    Quick Handshapes ({editScope === 'all' ? 'All frames' : editScope === 'selected' ? `${validSelectedFrames.length} selected` : editScope === 'range' ? 'A–B' : editScope === 'feather' ? `±${featherRadius}` : 'Frame'})
                   </span>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                     {PRESET_LIST.map((p) => (
@@ -2372,22 +2540,42 @@ const StudioPage: React.FC<StudioPageProps> = ({
             <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)', marginLeft: 4 }}>
               Frame {safeIdx + 1} / {frames.length}
             </span>
+            {validSelectedFrames.length > 1 ? (
+              <span className="studio-sel-pill" title="Shift+Click for range, Ctrl/Cmd+Click to toggle frames">
+                {validSelectedFrames.length} selected
+              </span>
+            ) : (
+              <span style={{ fontSize: 11, color: 'var(--fg-muted)' }}>
+                Shift / Ctrl+Click frames
+              </span>
+            )}
           </div>
 
           <div className="studio-timeline-ops">
             <button
               type="button"
               className={`btn btn-sm ${keyframeSet.has(safeIdx) ? 'btn-primary' : 'btn-outline'}`}
-              title="Toggle Keyframe marker (K)"
-              onClick={() => dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx })}
+              title={validSelectedFrames.length > 1 ? `Toggle Keyframes on ${validSelectedFrames.length} selected frames (K)` : 'Toggle Keyframe marker (K)'}
+              onClick={() => {
+                if (validSelectedFrames.length > 1) {
+                  dispatch({ type: 'TOGGLE_KEYFRAMES_BATCH', indices: validSelectedFrames });
+                } else {
+                  dispatch({ type: 'TOGGLE_KEYFRAME', idx: safeIdx });
+                }
+              }}
             >
-              <KeyRound size={12} aria-hidden="true" /> Key
+              <KeyRound size={12} aria-hidden="true" /> {validSelectedFrames.length > 1 ? `Key (${validSelectedFrames.length})` : 'Key'}
             </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={insertFrameAfter}>
               <Copy size={13} aria-hidden="true" /> + Dup Frame
             </button>
-            <button type="button" className="btn btn-outline btn-sm" onClick={deleteCurrentFrame}>
-              <Trash2 size={13} aria-hidden="true" /> Del
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={deleteSelectedFrames}
+              title={validSelectedFrames.length > 1 ? `Delete ${validSelectedFrames.length} selected frames` : 'Delete current frame'}
+            >
+              <Trash2 size={13} aria-hidden="true" /> {validSelectedFrames.length > 1 ? `Del (${validSelectedFrames.length})` : 'Del'}
             </button>
             <button
               type="button"
@@ -2430,6 +2618,19 @@ const StudioPage: React.FC<StudioPageProps> = ({
             >
               A–B All (1–{frames.length})
             </button>
+            {validSelectedFrames.length >= 2 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                title="Set Anchors A and B from current Shift/Ctrl frame selection"
+                onClick={() => {
+                  setTweenAnchorA(validSelectedFrames[0]);
+                  setTweenAnchorB(validSelectedFrames[validSelectedFrames.length - 1]);
+                }}
+              >
+                Sel → A–B
+              </button>
+            )}
             <button type="button" className="btn btn-outline btn-sm" onClick={() => handleTweenRange('easeInOut')}>
               <ArrowLeftRight size={13} aria-hidden="true" /> Tween A→B
             </button>
@@ -2449,13 +2650,17 @@ const StudioPage: React.FC<StudioPageProps> = ({
             aria-label="Animation timeline scrubber"
             onChange={(e) => {
               setIsPlaying(false);
-              dispatch({ type: 'SET_FRAME_IDX', idx: Number(e.target.value) });
+              const idx = Number(e.target.value);
+              setSelectedFrames([idx]);
+              setFrameAnchorIdx(idx);
+              dispatch({ type: 'SET_FRAME_IDX', idx });
             }}
             className="studio-scrubber-input"
           />
           <div className="studio-dopesheet-cells">
             {frames.map((_, idx) => {
               const isCur = idx === safeIdx;
+              const isSelected = selectedFrameSet.has(idx);
               const isKey = keyframeSet.has(idx);
               const inRange =
                 idx >= Math.min(tweenAnchorA, tweenAnchorB) &&
@@ -2464,12 +2669,9 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 <button
                   key={idx}
                   type="button"
-                  title={`Frame ${idx + 1}${isKey ? ' (Keyframe)' : ''}`}
-                  className={`studio-frame-cell${isCur ? ' is-current' : ''}${isKey ? ' is-key' : ''}${inRange ? ' is-in-range' : ''}`}
-                  onClick={() => {
-                    setIsPlaying(false);
-                    dispatch({ type: 'SET_FRAME_IDX', idx });
-                  }}
+                  title={`Frame ${idx + 1}${isSelected ? ' (Selected)' : ''}${isKey ? ' (Keyframe)' : ''} · Shift+Click range · Ctrl+Click toggle`}
+                  className={`studio-frame-cell${isCur ? ' is-current' : ''}${isSelected ? ' is-selected' : ''}${isKey ? ' is-key' : ''}${inRange ? ' is-in-range' : ''}`}
+                  onClick={(e) => handleFrameCellClick(idx, e)}
                 >
                   {isKey && <span className="studio-key-diamond" />}
                 </button>

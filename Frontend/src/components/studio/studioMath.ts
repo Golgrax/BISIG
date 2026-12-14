@@ -762,6 +762,23 @@ export function rollHandLocal(frame: PoseFrame, side: HandSide, dRoll: number, d
   return next;
 }
 
+/** Copies hand finger shape cleanly onto specific frame indices, keeping each frame's palm orientation. */
+export function copyHandShapeToIndices(
+  frames: PoseFrame[],
+  indices: number[],
+  sourceFrame: PoseFrame,
+  side: HandSide,
+): PoseFrame[] {
+  const controls = extractHandControls(sourceFrame, side);
+  const out = cloneFrames(frames);
+  for (const idx of indices) {
+    if (idx >= 0 && idx < out.length) {
+      out[idx] = applyHandControls(out[idx], side, controls);
+    }
+  }
+  return out;
+}
+
 /** Copies hand finger shape cleanly onto every frame in [startIdx..endIdx], keeping each frame's palm orientation. */
 export function copyHandShapeToRange(
   frames: PoseFrame[],
@@ -780,8 +797,8 @@ export function copyHandShapeToRange(
   return out;
 }
 
-/** Applies arbitrary frame edits across This Frame, Proportional Feather (±radius), Range A–B, or All Frames. */
-export type FrameEditScope = 'single' | 'feather' | 'range' | 'all';
+/** Applies arbitrary frame edits across This Frame, Proportional Feather (±radius), Selected Frames, Range A–B, or All Frames. */
+export type FrameEditScope = 'single' | 'feather' | 'selected' | 'range' | 'all';
 
 export function computeScopeWeights(
   total: number,
@@ -790,11 +807,25 @@ export function computeScopeWeights(
   rangeA: number,
   rangeB: number,
   featherRadius = 6,
+  selectedIndices?: number[],
 ): number[] {
   const weights = new Array<number>(total).fill(0);
   if (total === 0) return weights;
   if (scope === 'single') {
     if (centerIdx >= 0 && centerIdx < total) weights[centerIdx] = 1;
+    return weights;
+  }
+  if (scope === 'selected') {
+    let any = false;
+    if (selectedIndices && selectedIndices.length > 0) {
+      for (const idx of selectedIndices) {
+        if (idx >= 0 && idx < total) {
+          weights[idx] = 1;
+          any = true;
+        }
+      }
+    }
+    if (!any && centerIdx >= 0 && centerIdx < total) weights[centerIdx] = 1;
     return weights;
   }
   if (scope === 'all') {
