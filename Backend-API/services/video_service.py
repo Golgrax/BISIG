@@ -490,7 +490,7 @@ async def get_word_skeleton(word: str, lang: str = "asl", mode: str = "mixed"):
     all_frames = skeleton_service.stabilize_skeleton(all_frames)
     return all_frames
 
-async def process_text(text: str, lang: str = "asl", mode: str = "mixed", include_skeleton: bool = False, include_skeleton_video: bool = False):
+async def process_text(text: str, lang: str = "asl", mode: str = "mixed", include_skeleton: bool = False, include_skeleton_video: bool = False, include_custom_video: bool = False):
     other_lang = "fsl" if lang == "asl" else "asl"
 
     async def process_item(word_or_char, current_lang, is_letter=False):
@@ -499,7 +499,7 @@ async def process_text(text: str, lang: str = "asl", mode: str = "mixed", includ
             return None
         if include_skeleton:
             video["skeleton"] = await get_skeleton_for_video(video)
-        if include_skeleton_video:
+        if include_skeleton_video or (include_custom_video and video.get("custom_skeleton")):
             video["skeleton_video"] = await get_skeleton_video_for_word(video)
         return video
 
@@ -510,19 +510,30 @@ async def process_text(text: str, lang: str = "asl", mode: str = "mixed", includ
         return res
 
     results = []
-    # Respect punctuation/quotes boundaries ("good morning", "thank you") while supporting space-separated phrases
+    # Respect punctuation/quotes boundaries ("good morning", "thank you") while keeping parentheses for variant/custom names
     clauses = [c.strip() for c in re.split(r'[,.;:!?\n"\']+', text) if c.strip()]
     if not clauses:
         clauses = [text]
 
     for clause in clauses:
-        clean_clause = re.sub(r'[^a-zA-Z0-9\s]', ' ', clause)
+        clean_clause = re.sub(r'[^a-zA-Z0-9\s\(\)]', ' ', clause)
         words = clean_clause.split()
+        if not words:
+            continue
+
+        # Fast path: match the complete clause first (handles arbitrarily long custom names like "67 (six and seven meme)")
+        if len(words) > 1:
+            exact_phrase = " ".join(words).lower()
+            exact_res = await lookup_with_mode(exact_phrase)
+            if exact_res:
+                results.append(exact_res)
+                continue
+
         idx = 0
         while idx < len(words):
             matched = None
-            max_n = min(5, len(words) - idx)
-            # Greedy longest N-gram match (e.g. "good morning" + "thank you" inside longer phrases)
+            max_n = min(10, len(words) - idx)
+            # Greedy longest N-gram match (e.g. "67 (six and seven meme)" or "good morning")
             for n in range(max_n, 1, -1):
                 phrase = " ".join(words[idx : idx + n]).lower()
                 res = await lookup_with_mode(phrase)
@@ -535,14 +546,41 @@ async def process_text(text: str, lang: str = "asl", mode: str = "mixed", includ
             if matched:
                 continue
 
-            word = words[idx]
-            res = await lookup_with_mode(word)
+            raw_word = words[idx].lower()
+            res = await lookup_with_mode(raw_word)
+            if not res:
+                clean_single = re.sub(r'[^a-z0-9]', '', raw_word)
+                if clean_single and clean_single != raw_word:
+                    res = await lookup_with_mode(clean_single)
             if res:
                 results.append(res)
             else:
-                char_tasks = [process_item(char, lang, is_letter=True) for char in word if char.isalnum()]
+                char_tasks = [process_item(char, lang, is_letter=True) for char in raw_word if char.isalnum()]
                 char_results = await asyncio.gather(*char_tasks)
                 results.extend([r for r in char_results if r])
             idx += 1
 
     return results
+
+
+def list_custom_signs():
+    """Returns custom Studio signs (skeleton JSONs without an original MP4) across FSL & ASL."""
+    out = []
+    for clean_lang in ("fsl", "asl"):
+        skel_dir = os.path.join(SKELETONS_DIR, clean_lang)
+        vid_dir = os.path.join(VIDEOS_DIR, clean_lang)
+        if not os.path.isdir(skel_dir):
+            continue
+        try:
+            with os.scandir(skel_dir) as it:
+                for entry in it:
+                    if not entry.is_file() or not entry.name.endswith(".json") or entry.name.startswith("."):
+                        continue
+                    word = entry.name[:-5].strip().lower()
+                    if not word:
+                        continue
+                    if not os.path.exists(os.path.join(vid_dir, f"{word}.mp4")):
+                        out.append({"word": word, "lang": clean_lang, "custom": True})
+        except Exception:
+            pass
+    return out

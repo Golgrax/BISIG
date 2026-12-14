@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Compass, Mic, Play, Radio, Sliders, StopCircle, X } from "lucide-react";
 import dictionaryData from "../data/fsl_dictionary.json";
@@ -11,6 +11,7 @@ import type { TranslatorPrefill } from "./LandingPage";
 const AvatarPosePlayer = lazy(() => import("./artwork/AvatarPosePlayer"));
 
 const VM_API = "/vm-api";
+const LOCAL_API = "/api";
 
 interface ReferenceItem {
   word: string;
@@ -69,12 +70,14 @@ const isValidHand = (hand: any): hand is any[] => {
   const wrist = hand[0];
   const mid = hand[9];
   if (!wrist || !mid) return false;
-  if (Math.hypot(mid.x - wrist.x, mid.y - wrist.y) <= 0.012) return false;
+  if (Math.hypot(mid.x - wrist.x, mid.y - wrist.y, (mid.z || 0) - (wrist.z || 0)) <= 0.012) return false;
   const thumb = hand[4];
   const pinky = hand[20];
   return (
     Boolean(thumb && pinky) &&
-    (Math.abs(thumb.x - pinky.x) > 0.002 || Math.abs(thumb.y - pinky.y) > 0.002)
+    (Math.abs(thumb.x - pinky.x) > 0.002 ||
+      Math.abs(thumb.y - pinky.y) > 0.002 ||
+      Math.abs((thumb.z || 0) - (pinky.z || 0)) > 0.002)
   );
 };
 
@@ -173,7 +176,8 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const [refUseFallback, setRefUseFallback] = useState(false);
   const [showReference, setShowReference] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [suggestions, setSuggestions] = useState<{ word: string; isExact: boolean }[]>([]);
+  const [suggestions, setSuggestions] = useState<{ word: string; isExact: boolean; isEdited?: boolean }[]>([]);
+  const [publishedSigns, setPublishedSigns] = useState<{ word: string; lang: string; edited?: boolean; custom?: boolean }[]>([]);
   const [s2tStep, setS2tStep] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
 
@@ -205,7 +209,46 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
     onConsumedPrefill?.();
   }, [prefill, onConsumedPrefill]);
 
-  // Dynamic Word Suggester (Levenshtein + prefix matching)
+  useEffect(() => {
+    let active = true;
+    fetch(`${LOCAL_API}/studio/published-signs`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && Array.isArray(data?.signs)) {
+          setPublishedSigns(data.signs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const searchableWords = useMemo(() => {
+    const editedKeys = new Set<string>();
+    const customExtras: { word: string; isEdited: boolean }[] = [];
+    const seen = new Set<string>();
+    for (const item of dictionaryData as any[]) {
+      seen.add(String(item.word || "").toLowerCase());
+    }
+    for (const sign of publishedSigns) {
+      const clean = String(sign?.word || "").trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      editedKeys.add(lower);
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        customExtras.push({ word: clean, isEdited: true });
+      }
+    }
+    const base = (dictionaryData as any[]).map((item) => ({
+      word: item.word as string,
+      isEdited: editedKeys.has(String(item.word || "").toLowerCase()),
+    }));
+    return [...customExtras, ...base];
+  }, [publishedSigns]);
+
+  // Dynamic Word Suggester (Levenshtein + prefix matching + live edited/custom Studio signs)
   useEffect(() => {
     const fullInput = inputText.toLowerCase().trim();
     if (!fullInput) {
@@ -240,8 +283,8 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
       return track[s2.length][s1.length];
     };
 
-    const scoredMatches = dictionaryData
-      .map((item: any) => {
+    const scoredMatches = searchableWords
+      .map((item) => {
         const word = item.word.toLowerCase();
         const cleanWord = word.replace(/\s*\(variant\s+[a-z]\)\s*/g, "").trim();
         let score = 100;
@@ -252,6 +295,9 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
           isPhraseMatch = true;
         } else if (word.startsWith(fullInput)) {
           score = 2;
+          isPhraseMatch = true;
+        } else if (fullInput.length >= 2 && word.includes(fullInput)) {
+          score = 8;
           isPhraseMatch = true;
         } else if (word === lastTypedWord || cleanWord === lastTypedWord) {
           score = 5;
@@ -266,16 +312,17 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
 
         const baseLength = isPhraseMatch ? fullInput.length : lastTypedWord.length;
         score += (word.length - baseLength) * 0.2;
-        if (word.includes("(")) score += 1;
+        if (word.includes("(") && !item.isEdited) score += 1;
+        if (item.isEdited) score -= 2;
 
-        return { word: item.word, score, isExact: score < 5 };
+        return { word: item.word, score, isExact: score < 5, isEdited: item.isEdited };
       })
       .filter((item) => item.score < 40)
       .sort((a, b) => a.score - b.score)
-      .slice(0, 5);
+      .slice(0, 6);
 
     setSuggestions(scoredMatches);
-  }, [inputText]);
+  }, [inputText, searchableWords]);
 
   useEffect(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -440,8 +487,12 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   };
 
   const commitSuggestion = (word: string) => {
+    const cleanInput = inputText.toLowerCase().trim();
+    const targetLower = word.toLowerCase();
+    const isFullPhraseReplacement =
+      cleanInput.length > 0 && (targetLower.startsWith(cleanInput) || targetLower.includes(cleanInput));
     const parts = inputText.trim().split(/\s+/);
-    const leadWords = parts.slice(0, -1);
+    const leadWords = isFullPhraseReplacement ? [] : parts.slice(0, -1);
 
     setTokens((prev) => {
       const newTokens = [...prev];
@@ -498,7 +549,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
     if (!videoRef.current || index >= playlist.length) return;
     const videoData = playlist[index];
     const { primaryUrl, fallbackUrl } = resolveResultMedia(videoData);
-    const activeSrc = primaryUrl || fallbackUrl;
+    const activeSrc = videoData?.video_blob || primaryUrl || fallbackUrl;
     if (!activeSrc) return;
 
     videoRef.current.src = activeSrc;
@@ -919,6 +970,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       key={item.word}
                       type="button"
                       className={`bsg-chip${item.isExact ? " is-active" : ""}`}
+                      title={item.isEdited ? "Studio edited / custom sign" : undefined}
                       onClick={() => commitSuggestion(item.word)}
                     >
                       {item.word}
@@ -956,6 +1008,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       onClick={() => {
                         const activeWord =
                           refPlaylist[refIndex]?.word ||
+                          tokens.map((t) => t.text).join(" ").trim() ||
                           inputText.trim() ||
                           "you";
                         onOpenStudio(activeWord, lang);

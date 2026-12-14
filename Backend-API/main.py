@@ -114,13 +114,15 @@ async def translate_text(
 
     include_skeleton = (format == "skeleton")
     include_skeleton_video = (format == "skeleton_video")
+    include_custom_video = (format == "video")
     
     video_results = await video_service.process_text(
         text, 
         lang=lang,
         mode=mode,
         include_skeleton=include_skeleton,
-        include_skeleton_video=include_skeleton_video
+        include_skeleton_video=include_skeleton_video,
+        include_custom_video=include_custom_video,
     )
     
     # Detect the actual public host and protocol
@@ -138,12 +140,19 @@ async def translate_text(
         
         # Determine the subdirectory for local URLs
         item_lang = item.get("lang", "asl")
+        is_custom_skel = bool(item.get("custom_skeleton"))
         
         if format == "skeleton":
             result_item["skeleton"] = item.get("skeleton")
-            result_item["url"] = f"{base_url}/videos/{item_lang}/{item['filename']}"
-            result_item["remote_url"] = item.get("remote_url")
-        elif format == "skeleton_video":
+            if is_custom_skel:
+                skel_vid_name = f"{item['word']}_skeleton.webm"
+                skel_vid_path = os.path.join(SKELETON_VIDEOS_DIR, item_lang, skel_vid_name)
+                result_item["url"] = f"{base_url}/skeleton_videos/{item_lang}/{skel_vid_name}" if os.path.exists(skel_vid_path) else None
+                result_item["remote_url"] = None
+            else:
+                result_item["url"] = f"{base_url}/videos/{item_lang}/{item['filename']}"
+                result_item["remote_url"] = item.get("remote_url")
+        elif format == "skeleton_video" or (format == "video" and is_custom_skel):
             skeleton_res = item.get("skeleton_video")
             if skeleton_res:
                 if "video_blob" in skeleton_res:
@@ -152,6 +161,7 @@ async def translate_text(
                     video_filename = skeleton_res.get("filename")
                     res_lang = skeleton_res.get("lang", "asl")
                     result_item["url"] = f"{base_url}/skeleton_videos/{res_lang}/{video_filename}" if video_filename else None
+                    result_item["local_url"] = result_item["url"]
             else:
                 result_item["url"] = None
         else:
@@ -225,6 +235,10 @@ async def websocket_translate(websocket: WebSocket):
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+@app.get("/custom-signs")
+def list_custom_signs_endpoint():
+    return {"success": True, "signs": video_service.list_custom_signs()}
 
 OVERRIDE_SECRET = os.environ.get("BISIG_OVERRIDE_SECRET", "bisig-studio-internal-key-2026")
 

@@ -1291,6 +1291,67 @@ app.get('/api/studio/my-edits/:userId', (req, res) => {
   res.json({ success: true, edits: rows });
 });
 
+let publishedSignsCache = null;
+let publishedSignsCacheAt = 0;
+
+app.get('/api/studio/published-signs', async (_req, res) => {
+  try {
+    if (publishedSignsCache && Date.now() - publishedSignsCacheAt < 15000) {
+      return res.json({ success: true, signs: publishedSignsCache });
+    }
+    const approvedRows = db
+      .prepare(
+        `SELECT LOWER(TRIM(word)) AS word, lang, MAX(id) AS latest_id
+         FROM animation_edits
+         WHERE status = 'APPROVED'
+         GROUP BY LOWER(TRIM(word)), lang
+         ORDER BY latest_id DESC`,
+      )
+      .all();
+
+    const byKey = new Map();
+    for (const row of approvedRows) {
+      const clean = sanitizeStudioWord(row.word);
+      if (!clean) continue;
+      const langKey = row.lang === 'asl' ? 'asl' : 'fsl';
+      byKey.set(`${clean}::${langKey}`, { word: clean, lang: langKey, edited: true });
+    }
+
+    try {
+      const vmRes = await fetch(`${VM_API_URL}/custom-signs`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (vmRes.ok) {
+        const vmJson = await vmRes.json();
+        if (Array.isArray(vmJson?.signs)) {
+          for (const item of vmJson.signs) {
+            const clean = sanitizeStudioWord(item?.word);
+            if (!clean) continue;
+            const langKey = item?.lang === 'asl' ? 'asl' : 'fsl';
+            const k = `${clean}::${langKey}`;
+            const prev = byKey.get(k);
+            byKey.set(k, {
+              word: clean,
+              lang: langKey,
+              edited: prev ? true : false,
+              custom: Boolean(item?.custom),
+            });
+          }
+        }
+      }
+    } catch {
+      // VM2 optional during local/offline dev; DB approved rows still returned
+    }
+
+    const signs = Array.from(byKey.values());
+    publishedSignsCache = signs;
+    publishedSignsCacheAt = Date.now();
+    return res.json({ success: true, signs });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err?.message || 'Failed to load published signs.' });
+  }
+});
+
 app.get('/api/studio/queue', (req, res) => {
   const admin = requireAdminUser(req, res);
   if (!admin) return;
@@ -1389,6 +1450,7 @@ app.post('/api/studio/review', async (req, res) => {
        SET status = 'APPROVED', reviewer_id = ?, review_notes = ?, frame_count = ?, frames_gz = ?, reviewed_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
     ).run(admin.id, reviewNotes, frames.length, nextGz, editId);
+    publishedSignsCache = null;
 
     return res.json({
       success: true,
@@ -1433,6 +1495,7 @@ app.post('/api/studio/direct-push', async (req, res) => {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'APPROVED', ?, 'Direct admin push', CURRENT_TIMESTAMP)`,
       )
       .run(admin.id, word, lang, sourceType, notes, speedScale, cleanedFrames.length, gzBuffer, admin.id);
+    publishedSignsCache = null;
 
     return res.json({
       success: true,
