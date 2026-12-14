@@ -390,7 +390,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
 
   if (!user?.isAdmin) {
     return (
-      <div className="kw-container bisig-page">
+      <div className="bsg-container bisig-page">
         <div className="card" style={{ padding: "48px 24px", textAlign: "center", maxWidth: 540, margin: "24px auto" }}>
           <h1 style={{ fontSize: "var(--text-xl)", fontWeight: 600, marginBottom: 8 }}>
             Administrator access required
@@ -413,9 +413,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
   const { summary, pending, recentModerated, users, passwordResets = [] } = overview;
 
   return (
-    <div className="kw-container bisig-page" style={{ display: "grid", gap: 20 }}>
+    <div className="bsg-container bisig-page" style={{ display: "grid", gap: 20 }}>
       {/* Header */}
-      <div className="kw-page-h" style={{ marginBottom: 0 }}>
+      <div className="bsg-page-h" style={{ marginBottom: 0 }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <h1>Moderation &amp; Admin</h1>
@@ -434,14 +434,14 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           onClick={loadOverview}
           disabled={loading}
         >
-          <RefreshCw size={14} className={loading ? "kw-spin" : ""} aria-hidden="true" /> Refresh
+          <RefreshCw size={14} className={loading ? "bsg-spin" : ""} aria-hidden="true" /> Refresh
         </button>
       </div>
 
       {/* 4 Summary Metric Cards */}
-      <div className="kw-stats">
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+      <div className="bsg-stats">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Pending queue</span>
             <Clock aria-hidden="true" />
           </div>
@@ -451,8 +451,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           </small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Unverified signs</span>
             <AlertCircle aria-hidden="true" />
           </div>
@@ -463,8 +463,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           </small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Logged translations</span>
             <Activity aria-hidden="true" />
           </div>
@@ -472,8 +472,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           <small>Total phrases and signs stored across sessions</small>
         </TiltCard>
 
-        <TiltCard className="kw-stat">
-          <div className="kw-stat__h">
+        <TiltCard className="bsg-stat">
+          <div className="bsg-stat__h">
             <span>Registered accounts</span>
             <Users aria-hidden="true" />
           </div>
@@ -486,7 +486,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
 
       {/* Workspace Tabs */}
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-        <div className="kw-seg" role="tablist" aria-label="Admin sections">
+        <div className="bsg-seg" role="tablist" aria-label="Admin sections">
           <button
             type="button"
             role="tab"
@@ -557,8 +557,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           </div>
         ) : (
           <div className="card" style={{ overflow: "hidden" }}>
-            <div className="kw-toolbar" aria-label="Filter moderation queue">
-              <div className="kw-toolbar__search">
+            <div className="bsg-toolbar" aria-label="Filter moderation queue">
+              <div className="bsg-toolbar__search">
                 <Search size={13} aria-hidden="true" />
                 <input
                   type="text"
@@ -572,7 +572,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 />
               </div>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Filter queue vote"
                 value={queueVote}
                 onChange={(e) => {
@@ -585,7 +585,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 <option value="incorrect">Needs correction</option>
               </select>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Sort moderation queue"
                 value={queueSort}
                 onChange={(e) => {
@@ -599,7 +599,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 <option value="user-az">Submitter A–Z</option>
               </select>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Queue page limit"
                 style={{ minWidth: 92 }}
                 value={queueLimit}
@@ -633,7 +633,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </div>
             ) : (
               <div className="scroll-x">
-                <table className="kw-tbl">
+                <table className="bsg-tbl">
                   <thead>
                     <tr>
                       <th>Sign term</th>
@@ -745,7 +745,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </div>
 
               <select
-                className="kw-select"
+                className="bsg-select"
                 style={{ width: "auto", minWidth: 120 }}
                 value={corpusCategory}
                 onChange={(e) => {
@@ -762,7 +762,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </select>
 
               <select
-                className="kw-select"
+                className="bsg-select"
                 style={{ width: "auto", minWidth: 118 }}
                 value={corpusSort}
                 onChange={(e) => {
@@ -777,7 +777,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </select>
 
               <select
-                className="kw-select"
+                className="bsg-select"
                 style={{ width: "auto", minWidth: 96 }}
                 value={corpusLimit}
                 onChange={(e) => {
@@ -821,7 +821,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </div>
             ) : (
               <div className="scroll-x">
-                <table className="kw-tbl">
+                <table className="bsg-tbl">
                   <thead>
                     <tr>
                       <th>Term</th>
@@ -949,7 +949,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                   {passwordResets.length} active
                 </span>
               </div>
-              <table className="kw-tbl">
+              <table className="bsg-tbl">
                 <thead>
                   <tr>
                     <th>Account</th>
@@ -1000,8 +1000,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
           )}
 
           <div className="card" style={{ overflow: "hidden" }}>
-            <div className="kw-toolbar" aria-label="Filter registered accounts">
-              <div className="kw-toolbar__search">
+            <div className="bsg-toolbar" aria-label="Filter registered accounts">
+              <div className="bsg-toolbar__search">
                 <Search size={13} aria-hidden="true" />
                 <input
                   type="text"
@@ -1015,7 +1015,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 />
               </div>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Filter account role"
                 value={userRoleFilter}
                 onChange={(e) => {
@@ -1028,7 +1028,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 <option value="standard">Standard only</option>
               </select>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Filter account activity or security"
                 value={userActivityFilter}
                 onChange={(e) => {
@@ -1043,7 +1043,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 <option value="no-key">Missing recovery key</option>
               </select>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Sort accounts"
                 value={userSort}
                 onChange={(e) => {
@@ -1059,7 +1059,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 <option value="id-desc">Newest joined</option>
               </select>
               <select
-                className="kw-select"
+                className="bsg-select"
                 aria-label="Accounts per page"
                 style={{ minWidth: 92 }}
                 value={userLimit}
@@ -1094,7 +1094,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
               </div>
             ) : (
               <div className="scroll-x">
-                <table className="kw-tbl">
+                <table className="bsg-tbl">
                   <thead>
                     <tr>
                       <th>Account</th>
@@ -1204,8 +1204,8 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
             </div>
           ) : (
             <>
-              <div className="kw-toolbar" aria-label="Filter moderation log">
-                <div className="kw-toolbar__search">
+              <div className="bsg-toolbar" aria-label="Filter moderation log">
+                <div className="bsg-toolbar__search">
                   <Search size={13} aria-hidden="true" />
                   <input
                     type="text"
@@ -1219,7 +1219,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                   />
                 </div>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Filter moderation decision"
                   value={logDecision}
                   onChange={(e) => {
@@ -1232,7 +1232,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                   <option value="REJECTED">Rejected only</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Filter moderation vote"
                   value={logVote}
                   onChange={(e) => {
@@ -1245,7 +1245,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                   <option value="incorrect">Needs correction</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Sort moderation log"
                   value={logSort}
                   onChange={(e) => {
@@ -1259,7 +1259,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                   <option value="user-az">Submitter A–Z</option>
                 </select>
                 <select
-                  className="kw-select"
+                  className="bsg-select"
                   aria-label="Moderation log per page"
                   style={{ minWidth: 92 }}
                   value={logLimit}
@@ -1294,7 +1294,7 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
                 </div>
               ) : (
                 <div className="scroll-x">
-                  <table className="kw-tbl">
+                  <table className="bsg-tbl">
                     <thead>
                       <tr>
                         <th>Sign term</th>
@@ -1349,9 +1349,9 @@ const AdminDashboard: React.FC<AdminDashboardProps> = ({ user, onNavigate }) => 
 
       {/* Video Preview Modal */}
       {previewWord && (
-        <div className="kw-overlay" onClick={() => setPreviewWord(null)}>
+        <div className="bsg-overlay" onClick={() => setPreviewWord(null)}>
           <div
-            className="kw-sheet"
+            className="bsg-sheet"
             style={{ width: "100%", maxWidth: 640, padding: 20 }}
             role="dialog"
             aria-modal="true"

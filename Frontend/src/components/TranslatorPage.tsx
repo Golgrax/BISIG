@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Compass, Mic, Play, Radio, StopCircle, X } from "lucide-react";
 import dictionaryData from "../data/fsl_dictionary.json";
@@ -7,6 +7,8 @@ import SignToText from "./SignToText";
 import SpotlightTour from "./SpotlightTour";
 import { useToast } from "./Toast";
 import type { TranslatorPrefill } from "./LandingPage";
+
+const AvatarPosePlayer = lazy(() => import("./artwork/AvatarPosePlayer"));
 
 const VM_API = "/vm-api";
 
@@ -129,7 +131,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const [tokens, setTokens] = useState<{ text: string; isPill: boolean }[]>([]);
   const [isTranslating, setIsTranslating] = useState(false);
   const [status, setStatus] = useState("Ready");
-  const [format, setFormat] = useState<"skeleton" | "video" | "full_skeleton_video">("skeleton");
+  const [format, setFormat] = useState<"skeleton" | "avatar" | "video" | "full_skeleton_video">("skeleton");
   const [lang, setLang] = useState<"fsl" | "asl">("fsl");
   const [mode, setMode] = useState<"mixed" | "pure">("mixed");
   const [frames, setFrames] = useState<any[]>([]);
@@ -155,7 +157,18 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const refAdvanceTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    return () => {
+    const syncRefToFrame = (frameIdx: number) => {
+    if (refPlaylist.length <= 1) return;
+    const matchIdx = refPlaylist.findIndex(
+      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
+    );
+    if (matchIdx !== -1 && matchIdx !== refIndex) {
+      setRefUseFallback(false);
+      setRefIndex(matchIdx);
+    }
+  };
+
+  return () => {
       if (refAdvanceTimerRef.current) window.clearTimeout(refAdvanceTimerRef.current);
     };
   }, []);
@@ -519,8 +532,9 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
     setIsTranslating(true);
     setStatus("Translating…");
     try {
+      const apiFormat = format === "avatar" ? "skeleton" : format;
       const response = await fetch(
-        `${API_BASE}/translate?text=${encodeURIComponent(fullText)}&lang=${lang}&mode=${mode}&format=${format}`,
+        `${API_BASE}/translate?text=${encodeURIComponent(fullText)}&lang=${lang}&mode=${mode}&format=${apiFormat}`,
       );
       const parsed = await response.json();
       if (parsed.error || parsed.detail) throw new Error(parsed.error || parsed.detail);
@@ -656,7 +670,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   };
 
   const renderModeSwitcher = () => (
-    <div className="kw-seg" data-tour="mode-switch" role="group" aria-label="Translation direction">
+    <div className="bsg-seg" data-tour="mode-switch" role="group" aria-label="Translation direction">
       <button type="button" aria-pressed={activeTab === "t2s"} onClick={() => setActiveTab("t2s")}>
         Text-to-Sign
       </button>
@@ -681,9 +695,20 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
   const activeStep = activeTab === "t2s" ? t2sStep : s2tStep;
   const hasOutput = frames.length > 0 || videoPlaylist.length > 0;
 
+  const syncRefToFrame = (frameIdx: number) => {
+    if (refPlaylist.length <= 1) return;
+    const matchIdx = refPlaylist.findIndex(
+      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
+    );
+    if (matchIdx !== -1 && matchIdx !== refIndex) {
+      setRefUseFallback(false);
+      setRefIndex(matchIdx);
+    }
+  };
+
   return (
-    <div className="kw-container bisig-page">
-      <div className="kw-page-h">
+    <div className="bsg-container bisig-page">
+      <div className="bsg-page-h">
         <div>
           <h1>Sign Language Translator</h1>
           <p>
@@ -700,7 +725,18 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
         <ol className="tr-steps" aria-label="Translation workflow steps">
           {stepLabels.map((label, idx) => {
             const cls = idx < activeStep ? "is-done" : idx === activeStep ? "is-current" : "";
-            return (
+            const syncRefToFrame = (frameIdx: number) => {
+    if (refPlaylist.length <= 1) return;
+    const matchIdx = refPlaylist.findIndex(
+      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
+    );
+    if (matchIdx !== -1 && matchIdx !== refIndex) {
+      setRefUseFallback(false);
+      setRefIndex(matchIdx);
+    }
+  };
+
+  return (
               <React.Fragment key={label}>
                 {idx > 0 && <span className="tr-step__sep" aria-hidden="true" />}
                 <li className={`tr-step ${cls}`}>
@@ -776,12 +812,12 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
 
               <div className="tr-settings">
                 <div>
-                  <label className="kw-label" htmlFor="tr-lang">
+                  <label className="bsg-label" htmlFor="tr-lang">
                     Language
                   </label>
                   <select
                     id="tr-lang"
-                    className="kw-select"
+                    className="bsg-select"
                     value={lang}
                     onChange={(e) => setLang(e.target.value as "fsl" | "asl")}
                   >
@@ -791,28 +827,29 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="tr-format">
+                  <label className="bsg-label" htmlFor="tr-format">
                     Output format
                   </label>
                   <select
                     id="tr-format"
-                    className="kw-select"
+                    className="bsg-select"
                     value={format}
                     onChange={(e) => setFormat(e.target.value as any)}
                   >
                     <option value="skeleton">Skeleton data</option>
+                    <option value="avatar">3D Avatar</option>
                     <option value="video">Original video</option>
                     <option value="full_skeleton_video">Combined video</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="tr-mode">
+                  <label className="bsg-label" htmlFor="tr-mode">
                     Lookup mode
                   </label>
                   <select
                     id="tr-mode"
-                    className="kw-select"
+                    className="bsg-select"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as "mixed" | "pure")}
                   >
@@ -829,7 +866,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       role="switch"
                       aria-checked={showReference}
                       aria-label="Show human reference video overlay"
-                      className="kw-switch"
+                      className="bsg-switch"
                       onClick={() => setShowReference(!showReference)}
                     />
                   </div>
@@ -874,7 +911,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                     <button
                       key={item.word}
                       type="button"
-                      className={`kw-chip${item.isExact ? " is-active" : ""}`}
+                      className={`bsg-chip${item.isExact ? " is-active" : ""}`}
                       onClick={() => commitSuggestion(item.word)}
                     >
                       {item.word}
@@ -893,38 +930,59 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                   <span style={{ fontWeight: 600, color: "var(--fg)" }}>
                     {format === "skeleton"
                       ? "Pose skeleton renderer"
-                      : format === "video"
-                        ? "Reference sign video"
-                        : "Combined skeleton video"}
+                      : format === "avatar"
+                        ? "Interactive 3D Avatar signer"
+                        : format === "video"
+                          ? "Reference sign video"
+                          : "Combined skeleton video"}
                   </span>
                   <span className={`badge ${status.startsWith("Error") ? "badge-red" : isPlaying ? "badge-green" : "badge-sage"}`}>
                     {status}
                   </span>
                 </div>
                 <span className="mono" style={{ fontSize: 11, color: "var(--fg-muted)" }}>
-                  {format === "video" ? "MP4" : "30 FPS"}
+                  {format === "video" ? "MP4" : format === "avatar" ? "3D · 30 FPS" : "30 FPS"}
                 </span>
               </div>
 
               <div className="tr-viewport">
-                <SkeletonPlayer
-                  frames={frames}
-                  isPlaying={isPlaying && (format === "skeleton" || (format === "full_skeleton_video" && videoPlaylist.length === 0))}
-                  onFrame={(frameIdx) => {
-                    if (refPlaylist.length <= 1) return;
-                    const matchIdx = refPlaylist.findIndex(
-                      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
-                    );
-                    if (matchIdx !== -1 && matchIdx !== refIndex) {
-                      setRefUseFallback(false);
-                      setRefIndex(matchIdx);
+                {format === "avatar" ? (
+                  <Suspense
+                    fallback={
+                      <SkeletonPlayer
+                        frames={frames}
+                        isPlaying={isPlaying}
+                        onFrame={syncRefToFrame}
+                        onEnded={() => {
+                          setSkeletonFinished(true);
+                          setStatus("Finished");
+                        }}
+                      />
                     }
-                  }}
-                  onEnded={() => {
-                    setSkeletonFinished(true);
-                    setStatus("Finished");
-                  }}
-                />
+                  >
+                    <AvatarPosePlayer
+                      framing="stage"
+                      mode={frames.length > 0 ? "sign" : "idle-still"}
+                      frames={frames}
+                      isPlaying={isPlaying}
+                      onFrame={syncRefToFrame}
+                      onEnded={() => {
+                        setSkeletonFinished(true);
+                        setStatus("Finished");
+                      }}
+                    />
+                  </Suspense>
+                ) : (
+                  <SkeletonPlayer
+                    frames={frames}
+                    isPlaying={isPlaying && (format === "skeleton" || (format === "full_skeleton_video" && videoPlaylist.length === 0))}
+                    onFrame={syncRefToFrame}
+                    onEnded={() => {
+                      setSkeletonFinished(true);
+                      setStatus("Finished");
+                    }}
+                  />
+                )}
 
                 <video
                   ref={videoRef}
@@ -941,7 +999,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                   }}
                 />
 
-                {!hasOutput && (
+                {!hasOutput && format !== "avatar" && (
                   <div
                     style={{
                       position: "absolute",
@@ -965,7 +1023,7 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                   </div>
                 )}
 
-                {refPlaylist.length > 0 && showReference && (format === "skeleton" || format === "full_skeleton_video") && (() => {
+                {refPlaylist.length > 0 && showReference && (format === "skeleton" || format === "avatar" || format === "full_skeleton_video") && (() => {
                   const activeRef = refPlaylist[refIndex] || refPlaylist[0];
                   const activeSrc = refUseFallback && activeRef.fallbackUrl
                     ? activeRef.fallbackUrl
@@ -988,7 +1046,18 @@ const TranslatorPage: React.FC<TranslatorPageProps> = ({
                       step();
                     }
                   };
-                  return (
+                  const syncRefToFrame = (frameIdx: number) => {
+    if (refPlaylist.length <= 1) return;
+    const matchIdx = refPlaylist.findIndex(
+      (item) => frameIdx >= item.startFrame && frameIdx < item.endFrame,
+    );
+    if (matchIdx !== -1 && matchIdx !== refIndex) {
+      setRefUseFallback(false);
+      setRefIndex(matchIdx);
+    }
+  };
+
+  return (
                     <div className="tr-ref-pip">
                       <div className="tr-ref-pip__bar" style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
                         <span>Reference</span>

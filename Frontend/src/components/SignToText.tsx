@@ -540,7 +540,7 @@ export default function SignToText({
                   padding: "32px 12px",
                 }}
               >
-                <RefreshCw size={32} className="kw-spin" style={{ color: "var(--green-ink)" }} />
+                <RefreshCw size={32} className="bsg-spin" style={{ color: "var(--green-ink)" }} />
                 <h3 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>
                   {status === "loading_libs" ? "Loading tracking utilities…" : "Initializing MediaPipe Holistic…"}
                 </h3>
@@ -580,21 +580,21 @@ export default function SignToText({
                 <div className="tr-switch-row">
                   <div>
                     <div style={{ fontSize: "var(--text-sm)", fontWeight: 500 }}>LLM Vision mode</div>
-                    <div className="kw-hint">Include compressed video frames for Qwen2-VL</div>
+                    <div className="bsg-hint">Include compressed video frames for Qwen2-VL</div>
                   </div>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={useLlm}
                     aria-label="Toggle LLM Vision mode"
-                    className="kw-switch"
+                    className="bsg-switch"
                     onClick={() => setUseLlm(!useLlm)}
                   />
                 </div>
 
                 {useLlm && (
                   <div>
-                    <label className="kw-label" htmlFor="colab-url-input">
+                    <label className="bsg-label" htmlFor="colab-url-input">
                       Colab Vision Server URL
                     </label>
                     <input
@@ -609,8 +609,8 @@ export default function SignToText({
                 )}
 
                 <div>
-                  <span className="kw-label">Target dictionary</span>
-                  <div className="kw-seg" style={{ width: "100%" }}>
+                  <span className="bsg-label">Target dictionary</span>
+                  <div className="bsg-seg" style={{ width: "100%" }}>
                     <button type="button" style={{ flex: 1 }} aria-pressed={lang === "fsl"} onClick={() => setLang("fsl")}>
                       FSL
                     </button>
@@ -626,7 +626,7 @@ export default function SignToText({
                 <div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                      <label htmlFor="strictness-slider" className="kw-label" style={{ marginBottom: 0 }}>
+                      <label htmlFor="strictness-slider" className="bsg-label" style={{ marginBottom: 0 }}>
                         Match threshold
                       </label>
                       <button
@@ -827,7 +827,7 @@ export default function SignToText({
                 >
                   {status.startsWith("loading") ? (
                     <>
-                      <RefreshCw size={32} className="kw-spin" style={{ color: "#7bbf98", marginBottom: 12 }} />
+                      <RefreshCw size={32} className="bsg-spin" style={{ color: "#7bbf98", marginBottom: 12 }} />
                       <p style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>
                         {status === "loading_libs" ? "Loading tracking utilities…" : "Preparing Holistic models…"}
                       </p>
@@ -876,9 +876,9 @@ export default function SignToText({
 
       {/* Posing Tips Dialog */}
       {showTips && (
-        <div className="kw-overlay" onClick={() => setShowTips(false)}>
+        <div className="bsg-overlay" onClick={() => setShowTips(false)}>
           <div
-            className="kw-sheet"
+            className="bsg-sheet"
             style={{ width: "100%", maxWidth: 440, padding: 24 }}
             role="dialog"
             aria-modal="true"

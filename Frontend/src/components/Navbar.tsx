@@ -363,7 +363,7 @@ const Navbar: React.FC<NavbarProps> = ({
           ))}
         </div>
         <div style={{ padding: '10px 4px 2px' }}>
-          <div className="kw-seg" style={{ width: '100%' }} role="group" aria-label="Appearance theme">
+          <div className="bsg-seg" style={{ width: '100%' }} role="group" aria-label="Appearance theme">
             {(
               [
                 { id: 'system', label: 'System' },

@@ -49,8 +49,8 @@ const DirectoryPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="kw-container bisig-page">
-      <div className="kw-page-h">
+    <div className="bsg-container bisig-page">
+      <div className="bsg-page-h">
         <div>
           <h1>Sign-Link Directory</h1>
           <p>Verified Filipino Sign Language interpreters, inclusive spaces, and trusted external learning resources.</p>

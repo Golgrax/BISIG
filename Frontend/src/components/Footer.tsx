@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React from 'react';
 import { ArrowUp, ExternalLink, FileText, Github, Mail } from 'lucide-react';
 import type { PageId } from './Navbar';
 
@@ -7,8 +7,6 @@ interface FooterProps {
 }
 
 const Footer: React.FC<FooterProps> = ({ setPage }) => {
-  const railRef = useRef<HTMLDivElement>(null);
-
   const navigate = (target: PageId) => {
     setPage(target);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -16,26 +14,11 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
 
   return (
     <footer className="lp-foot">
-      <div
-        ref={railRef}
-        className="lp-foot__rail"
-        onPointerMove={(e) => {
-          if (e.pointerType !== 'mouse' || document.documentElement.classList.contains('a11y-reduce-motion')) return;
-          const el = railRef.current;
-          if (!el) return;
-          const rect = el.getBoundingClientRect();
-          el.style.setProperty('--wx', `${(e.clientX - rect.left).toFixed(1)}px`);
-          el.style.setProperty('--wy', `${(e.clientY - rect.top).toFixed(1)}px`);
-        }}
-      >
-        <div className="lp-foot__glow" aria-hidden="true" />
-        <div className="lp-foot__grid" aria-hidden="true" />
-        <div className="lp-foot__spot" aria-hidden="true" />
-
+      <div className="lp-foot__rail">
         <div className="lp-foot__main">
           <div className="lp-foot__brand">
             <div className="lp-foot__brand-head">
-              <span className="lnav__mark" style={{ width: 42, height: 42 }}>
+              <span className="lnav__mark" style={{ width: 40, height: 40 }}>
                 <img src="/logo.png" alt="" />
               </span>
               <span style={{ fontWeight: 700, fontSize: 18, letterSpacing: '-0.03em', color: '#f0f6fc' }}>
@@ -123,7 +106,7 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
             <a
               href="mailto:benjo@pro.space"
               className="lp-foot__legal-btn"
-              style={{ border: '1px solid #30363d' }}
+              style={{ border: '1px solid #2b3831' }}
             >
               <Mail size={14} aria-hidden="true" /> Contact team
             </a>
@@ -155,10 +138,6 @@ const Footer: React.FC<FooterProps> = ({ setPage }) => {
               <FileText size={14} aria-hidden="true" /> Paper
             </a>
           </div>
-        </div>
-
-        <div className="lp-foot__wordmark" aria-hidden="true">
-          <div className="lp-foot__big">BISIG</div>
         </div>
       </div>
     </footer>

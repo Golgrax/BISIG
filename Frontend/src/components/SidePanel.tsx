@@ -430,8 +430,8 @@ const SidePanel: React.FC<SidePanelProps> = ({
         </span>
         <span>{label}</span>
       </div>
-      <div className="kw-progress-track">
-        <div className="kw-progress-fill" style={{ width: `${Math.round((step / total) * 100)}%` }} />
+      <div className="bsg-progress-track">
+        <div className="bsg-progress-fill" style={{ width: `${Math.round((step / total) * 100)}%` }} />
       </div>
     </div>
   );
@@ -457,9 +457,9 @@ const SidePanel: React.FC<SidePanelProps> = ({
 
   return (
     <>
-      <div className="kw-drawer-overlay" onClick={onClose} />
+      <div className="bsg-drawer-overlay" onClick={onClose} />
       <aside
-        className="kw-drawer-panel"
+        className="bsg-drawer-panel"
         role="dialog"
         aria-modal="true"
         aria-label={panelTitle}
@@ -479,7 +479,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
 
         {type === "history" ? (
           <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
-            <div className="kw-seg" style={{ marginBottom: 14, width: "100%" }}>
+            <div className="bsg-seg" style={{ marginBottom: 14, width: "100%" }}>
               <button
                 type="button"
                 style={{ flex: 1 }}
@@ -712,7 +712,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
               )}
 
               <div>
-                <label className="kw-label" htmlFor="verify-email-code">
+                <label className="bsg-label" htmlFor="verify-email-code">
                   6-digit email verification code
                 </label>
                 <input
@@ -858,7 +858,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 )}
 
                 <div>
-                  <label className="kw-label" htmlFor="reset-email">
+                  <label className="bsg-label" htmlFor="reset-email">
                     Account email or username
                   </label>
                   <input
@@ -873,7 +873,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                   />
                 </div>
 
-                <div className="kw-seg" style={{ width: "100%" }} role="tablist" aria-label="Reset method">
+                <div className="bsg-seg" style={{ width: "100%" }} role="tablist" aria-label="Reset method">
                   <button
                     type="button"
                     style={{ flex: 1 }}
@@ -1077,7 +1077,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 )}
 
                 <div>
-                  <label className="kw-label" htmlFor="reset-secret">
+                  <label className="bsg-label" htmlFor="reset-secret">
                     {recoveryMethod === "recovery" ? "Saved recovery key" : "6-digit verification code"}
                   </label>
                   <input
@@ -1095,7 +1095,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="reset-new-pass">
+                  <label className="bsg-label" htmlFor="reset-new-pass">
                     New password
                   </label>
                   <div style={{ position: "relative" }}>
@@ -1134,7 +1134,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
                 </div>
 
                 <div>
-                  <label className="kw-label" htmlFor="reset-confirm-pass">
+                  <label className="bsg-label" htmlFor="reset-confirm-pass">
                     Confirm new password
                   </label>
                   <input
@@ -1214,7 +1214,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
               )}
 
               <div>
-                <label className="kw-label" htmlFor="auth-email">
+                <label className="bsg-label" htmlFor="auth-email">
                   {authMode === "signup" ? "Email address" : "Email or username"}
                 </label>
                 <input
@@ -1231,7 +1231,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
 
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <label className="kw-label" htmlFor="auth-password" style={{ marginBottom: 0 }}>
+                  <label className="bsg-label" htmlFor="auth-password" style={{ marginBottom: 0 }}>
                     Password
                   </label>
                   {authMode === "login" && (
@@ -1295,7 +1295,7 @@ const SidePanel: React.FC<SidePanelProps> = ({
               {authMode === "signup" && (
                 <>
                   <div>
-                    <label className="kw-label" htmlFor="auth-confirm-password">
+                    <label className="bsg-label" htmlFor="auth-confirm-password">
                       Confirm password
                     </label>
                     <input

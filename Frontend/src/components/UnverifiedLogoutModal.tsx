@@ -21,9 +21,9 @@ const UnverifiedLogoutModal: React.FC<UnverifiedLogoutModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="kw-overlay" onClick={onCancel}>
+    <div className="bsg-overlay" onClick={onCancel}>
       <div
-        className="kw-sheet"
+        className="bsg-sheet"
         style={{ width: "100%", maxWidth: 460, padding: 24, display: "grid", gap: 16 }}
         role="alertdialog"
         aria-modal="true"

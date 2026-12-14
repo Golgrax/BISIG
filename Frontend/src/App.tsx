@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import Navbar, { type PageId } from "./components/Navbar";
 import Footer from "./components/Footer";
 import LandingPage, { type TranslatorPrefill } from "./components/LandingPage";
@@ -66,13 +66,37 @@ const AppInner: React.FC = () => {
   const [translatorPrefill, setTranslatorPrefill] = useState<TranslatorPrefill | null>(null);
   const [dictionaryCategory, setDictionaryCategory] = useState<string>("All");
 
+  const didMountThemeRef = useRef(false);
+
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode);
+    const root = document.documentElement;
     try {
       localStorage.setItem("bisig_theme_pref", themePref);
     } catch {
       /* ignore storage errors */
     }
+
+    if (!didMountThemeRef.current) {
+      didMountThemeRef.current = true;
+      root.classList.toggle("dark", darkMode);
+      return;
+    }
+
+    const reduceMotion =
+      root.classList.contains("a11y-reduce-motion") ||
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+
+    if (reduceMotion) {
+      root.classList.toggle("dark", darkMode);
+      return;
+    }
+
+    root.classList.add("theme-smooth");
+    root.classList.toggle("dark", darkMode);
+    const t = window.setTimeout(() => {
+      root.classList.remove("theme-smooth");
+    }, 280);
+    return () => window.clearTimeout(t);
   }, [darkMode, themePref]);
 
   const fetchHistory = useCallback(async (userId: string) => {
@@ -311,7 +335,7 @@ const AppInner: React.FC = () => {
         )}
         <Suspense
           fallback={
-            <div className="kw-container bisig-page" style={{ padding: "56px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
+            <div className="bsg-container bisig-page" style={{ padding: "56px 20px", textAlign: "center", color: "var(--fg-muted)" }}>
               Loading view…
             </div>
           }

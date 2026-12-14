@@ -93,7 +93,7 @@ const CaptchaChallenge: React.FC<CaptchaChallengeProps> = ({
             disabled={loading}
             onClick={() => loadChallenge(mode)}
           >
-            <RefreshCw size={12} className={loading ? "kw-spin" : ""} aria-hidden="true" />
+            <RefreshCw size={12} className={loading ? "bsg-spin" : ""} aria-hidden="true" />
           </button>
         </div>
       </div>

@@ -31,7 +31,7 @@ All dataset browsing, Text-to-Sign generation, and Sign-to-Text camera recogniti
 
 - **Text & voice to sign.** Type phrases, dictate via the Web Speech API (`fil-PH` or `en-US`), or accept dictionary autocomplete matches with `Tab` to generate FSL or ASL sequences.
 - **Mixed or Pure lookup.** Mixed mode checks the selected language first (`fsl` or `asl`), falls back to the alternate language for missing words, and fingerspells unresolved terms; Pure mode restricts matches strictly to the chosen language.
-- **Three visual renderers.** Switch between 30 FPS HTML5 canvas skeleton poses (with pose, color-coded hand fingers, and 468 face contours), original sign MP4 playlists, or combined server-rendered WebM video sequences.
+- **Four visual renderers.** Switch between 30 FPS HTML5 canvas skeleton poses (with pose, color-coded hand fingers, and 468 face contours), an interactive Three.js **3D Avatar** (98-bone rig with 2-bone arm IK, 30-phalanx fingers, and ARKit facial expressions), original sign MP4 playlists, or combined server-rendered WebM video sequences.
 - **Synchronized Human Reference overlay.** Optional picture-in-picture video follows multi-word skeleton playback word-for-word in the active language (`asl` or `fsl`) with buffered clip crossfading.
 - **Live WebSocket streaming.** Press Space while typing in Live Stream mode to append animated words sequentially over `/vm-api/ws/translate` and settle smoothly into a neutral resting pose after idle timeouts.
 - **Camera Sign-to-Text.** Extracts 543 MediaPipe Holistic landmarks on-device over a mirrored webcam canvas, filters out idle poses using wrist-movement spread gating, and streams active signing frames to Qwen2-VL over `/ws-match`.
@@ -46,7 +46,7 @@ All dataset browsing, Text-to-Sign generation, and Sign-to-Text camera recogniti
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/translator.png" alt="BISIG Text-to-Sign Translator with phrase composer and skeleton viewport"><br><sub><b>Text-to-Sign Translator.</b> Phrase composer, language/format controls, and 30 FPS skeleton canvas.</sub></td>
+    <td width="50%"><img src="docs/screenshots/translator.png" alt="BISIG Text-to-Sign Translator with phrase composer and interactive 3D Avatar viewport"><br><sub><b>Text-to-Sign Translator.</b> Phrase composer, language/format controls, and 98-bone 3D Avatar signing live.</sub></td>
     <td width="50%"><img src="docs/screenshots/sign-to-text.png" alt="BISIG Camera Sign-to-Text interface with pose framing instructions and live transcript panel"><br><sub><b>Camera Sign-to-Text.</b> Local MediaPipe Holistic landmark extraction with live transcript log.</sub></td>
   </tr>
   <tr>
@@ -84,7 +84,7 @@ All dataset browsing, Text-to-Sign generation, and Sign-to-Text camera recogniti
 
 | Layer | Technologies |
 | --- | --- |
-| Frontend | React 18, TypeScript 5, Vite 5, Framer Motion, Lucide React |
+| Frontend | React 18, TypeScript 5, Vite 5, Three.js, COBE, Framer Motion, Lucide React |
 | Client pose & speech | MediaPipe Holistic (`@mediapipe/holistic`), HTML5 Canvas, Web Speech API |
 | Auth & persistence | Express 5, SQLite (`better-sqlite3`), `bcryptjs` |
 | Translation & vision | Python, FastAPI, Uvicorn, OpenCV, MediaPipe, NumPy, HTTPX, Qwen2-VL |
@@ -161,6 +161,8 @@ BISIG/
 │   │   │                  ResearchPage, DashboardPage, AdminDashboard, SignToText,
 │   │   │                  SkeletonPlayer, Navbar, Footer, SidePanel, Stepper,
 │   │   │                  SpotlightTour, AccessibilityWidget, TiltCard, Toast
+│   │   │   └── artwork/   AvatarPosePlayer, Hero3DMan, poseRetargeter (98-bone IK),
+│   │   │                  CobeGlobe, AnimatedBeamFlow, ThreeWireframeTerrain
 │   │   ├── styles/        theme.css (Primer Light/Dark tokens) & landing.css
 │   │   ├── data/          fsl_dictionary.json (9,814 signs) & verified_signs.json
 │   │   └── constants.ts   Team profiles & core capability metadata
