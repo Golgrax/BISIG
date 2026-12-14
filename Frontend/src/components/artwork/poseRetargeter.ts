@@ -25,6 +25,7 @@ interface LimbBind {
 interface PhalanxBind {
   bone: THREE.Object3D;
   restLocalQuat: THREE.Quaternion;
+  zeroLocalQuat: THREE.Quaternion;
   bindRootQuat: THREE.Quaternion;
   bindDirRoot: THREE.Vector3;
   bindZRoot: THREE.Vector3;
@@ -65,20 +66,22 @@ const PHALANX_DEFS: Array<{ suffix: string; fingerIdx: number; jointIdx: number;
   { suffix: 'Finger42', fingerIdx: 4, jointIdx: 2, iA: 19, iB: 20 },
 ];
 
-// Anatomical closed-fist flexion angles (radians around each finger's +Z flexion hinge toward +Y palm)
+// Anatomical closed-fist flexion angles around each finger's +Z hinge from flat zero-curl base
 const FIST_FLEX_ANGLES: Record<number, [number, number, number]> = {
-  1: [1.34, 1.72, 1.18], // Index
-  2: [1.4, 1.78, 1.24],  // Middle
-  3: [1.42, 1.78, 1.24], // Ring
-  4: [1.38, 1.7, 1.15],  // Pinky
+  1: [1.56, 1.96, 1.42], // Index
+  2: [1.62, 2.02, 1.46], // Middle
+  3: [1.62, 2.02, 1.44], // Ring
+  4: [1.54, 1.94, 1.38], // Pinky
 };
 
-// Slight ulnar/radial convergence in a real fist so fingertips tuck tightly side-by-side without clipping
+// Standard FSL/ASL corpus video aspect (640x480 / 4:3) so MediaPipe X/Z match metric Y scale
+const MP_VIDEO_ASPECT = 4 / 3;
+// Anatomical closed-fist ulnar/radial convergence at MCP so curled fingers pack side-by-side without clipping
 const FIST_CONVERGE_YAW: Record<number, number> = {
-  1: -0.07,
+  1: -0.08,
   2: -0.01,
-  3: 0.05,
-  4: 0.12,
+  3: 0.06,
+  4: 0.14,
 };
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -298,45 +301,45 @@ export function smoothPoseSequence(rawFrames: PoseFrame[]): PoseFrame[] {
 }
 
 /**
- * Augments the 80-joint Bip01 skeleton in-place with 18 extra anatomical joints (98 total):
- * - Bip01 L/R Deltoid & UpArmTwist: multi-zone shoulder cap & humerus roll smoothing
- * - Bip01 L/R ForeTwist & WristRoll: dual-stage forearm/cuff pronation-supination
- * - Bip01 L/R ThumbMeta, IndexMeta, MidMeta, RingMeta, PinkyMeta: full 5-ray metacarpal palm arch
+ * Augments the 80-joint Bip01 skeleton in-place across ALL SkinnedMesh primitives (body suit,
+ * shirt cuff, skin hands, opacity, and head) with 32 anatomical helper joints (112 bones total):
+ * - Bip01 L/R ClavicleCap, Deltoid, UpArmTwist: shoulder suit cap & progressive humerus roll
+ * - Bip01 L/R ElbowPad, ForeTwist, WristRoll, WristBridge: crease-safe cuff & radiocarpal bend/pronation
+ * - Bip01 L/R ThumbThenar + ThumbMeta..PinkyMeta: CMC saddle pad + full 5-ray metacarpal palm arch
+ * - Bip01 L/R IndexKnuckle, MidKnuckle, UlnarKnuckle: smooth dorsal MCP knuckle fold relief
  */
 function injectExtraSignBones(model: THREE.Object3D) {
-  let bodyMesh: THREE.SkinnedMesh | null = null;
+  const targetMeshes: THREE.SkinnedMesh[] = [];
   model.traverse((obj) => {
     const sm = obj as THREE.SkinnedMesh;
-    if (sm.isSkinnedMesh && (sm.name === 'Mesh_static' || sm.skeleton.bones.length >= 70)) {
-      if (sm.geometry.attributes.skinIndex && sm.skeleton.bones.some((b) => /Forearm/.test(b.name))) {
-        bodyMesh = sm;
+    if (sm.isSkinnedMesh && sm.geometry?.attributes?.skinIndex && sm.skeleton?.bones?.length >= 70) {
+      if (sm.skeleton.bones.some((b) => /Forearm/.test(b.name))) {
+        targetMeshes.push(sm);
       }
     }
   });
-  if (!bodyMesh) return;
+  if (targetMeshes.length === 0) return;
 
-  const mesh = bodyMesh as THREE.SkinnedMesh;
-  const skel = mesh.skeleton;
-  if (skel.bones.some((b) => b.name.includes('WristRoll'))) return;
-
-  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute;
-  const ji = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute;
-  const wt = mesh.geometry.attributes.skinWeight as THREE.BufferAttribute;
-  if (!pos || !ji || !wt) return;
+  // Group meshes by unique Skeleton instance so shared skeletons receive new bones only once
+  const uniqueSkeletons: THREE.Skeleton[] = [];
+  for (const sm of targetMeshes) {
+    if (!uniqueSkeletons.includes(sm.skeleton)) uniqueSkeletons.push(sm.skeleton);
+  }
+  const refSkel = uniqueSkeletons[0];
+  if (refSkel.bones.some((b) => b.name.includes('WristBridge'))) return;
 
   model.updateMatrixWorld(true);
-  // Compute quantized mesh-to-world bind transform shared across all skeleton bones
-  const qMeshBind = skel.bones[0].matrixWorld.clone().multiply(skel.boneInverses[0]);
+  const qMeshBind = refSkel.bones[0].matrixWorld.clone().multiply(refSkel.boneInverses[0]);
 
   const findBone = (name: string) =>
     model.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)) ?? model.getObjectByName(name);
 
-  const findBoneIdx = (name: string) => {
+  const findBoneIdx = (skel: THREE.Skeleton, name: string) => {
     const target = THREE.PropertyBinding.sanitizeNodeName(name);
     return skel.bones.findIndex((b) => b.name === target || b.name === name);
   };
 
-  const addTwistChild = (
+  const addHelperBone = (
     parentName: string,
     refChildName: string,
     posFraction: number,
@@ -366,13 +369,18 @@ function injectExtraSignBones(model: THREE.Object3D) {
     }
 
     const inv = bone.matrixWorld.clone().invert().multiply(qMeshBind);
-    const idx = skel.bones.length;
-    skel.bones.push(bone);
-    skel.boneInverses.push(inv);
-    return idx;
+    let assignedIdx = -1;
+    for (const sk of uniqueSkeletons) {
+      assignedIdx = sk.bones.length;
+      sk.bones.push(bone);
+      sk.boneInverses.push(inv.clone());
+    }
+    return assignedIdx;
   };
 
   const transferVertexWeight = (
+    ji: THREE.BufferAttribute,
+    wt: THREE.BufferAttribute,
     vIdx: number,
     srcBoneIdx: number,
     dstBoneIdx: number,
@@ -418,9 +426,43 @@ function injectExtraSignBones(model: THREE.Object3D) {
     wt.setXYZW(vIdx, wArr[0], wArr[1], wArr[2], wArr[3]);
   };
 
-  const vWorld = new THREE.Vector3();
+  interface SideInjected {
+    side: Side;
+    caIdx: number;
+    uaIdx: number;
+    faIdx: number;
+    haIdx: number;
+    ccIdx: number;
+    dtIdx: number;
+    utIdx: number;
+    epIdx: number;
+    ftIdx: number;
+    wrIdx: number;
+    wbIdx: number;
+    thIdx: number;
+    tmIdx: number;
+    imIdx: number;
+    mmIdx: number;
+    rmIdx: number;
+    pmIdx: number;
+    ikIdx: number;
+    mkIdx: number;
+    ukIdx: number;
+    clPos?: THREE.Vector3;
+    shPos?: THREE.Vector3;
+    elPos?: THREE.Vector3;
+    wrPos?: THREE.Vector3;
+    f0Pos?: THREE.Vector3;
+    f1Pos?: THREE.Vector3;
+    f2Pos?: THREE.Vector3;
+    f3Pos?: THREE.Vector3;
+    f4Pos?: THREE.Vector3;
+  }
+
+  const injectedSides: SideInjected[] = [];
 
   (['L', 'R'] as const).forEach((side) => {
+    const caName = `Bip01 ${side} Clavicle`;
     const uaName = `Bip01 ${side} UpperArm`;
     const faName = `Bip01 ${side} Forearm`;
     const haName = `Bip01 ${side} Hand`;
@@ -430,85 +472,155 @@ function injectExtraSignBones(model: THREE.Object3D) {
     const f3Name = `Bip01 ${side} Finger3`;
     const f4Name = `Bip01 ${side} Finger4`;
 
-    const uaIdx = findBoneIdx(uaName);
-    const faIdx = findBoneIdx(faName);
-    const haIdx = findBoneIdx(haName);
+    const ccIdx = addHelperBone(caName, uaName, 0.78, `Bip01 ${side} ClavicleCap`, false);
+    const dtIdx = addHelperBone(uaName, faName, 0.22, `Bip01 ${side} Deltoid`, false);
+    const utIdx = addHelperBone(uaName, faName, 0.64, `Bip01 ${side} UpArmTwist`, false);
+    const epIdx = addHelperBone(faName, haName, 0.06, `Bip01 ${side} ElbowPad`, false);
+    const ftIdx = addHelperBone(faName, haName, 0.44, `Bip01 ${side} ForeTwist`, false);
+    const wrIdx = addHelperBone(faName, haName, 0.80, `Bip01 ${side} WristRoll`, false);
+    const wbIdx = addHelperBone(faName, haName, 0.96, `Bip01 ${side} WristBridge`, false);
 
-    const shPos = findBone(uaName)?.getWorldPosition(new THREE.Vector3());
-    const elPos = findBone(faName)?.getWorldPosition(new THREE.Vector3());
-    const wrPos = findBone(haName)?.getWorldPosition(new THREE.Vector3());
-    const f0Pos = findBone(f0Name)?.getWorldPosition(new THREE.Vector3());
-    const f1Pos = findBone(f1Name)?.getWorldPosition(new THREE.Vector3());
-    const f2Pos = findBone(f2Name)?.getWorldPosition(new THREE.Vector3());
-    const f4Pos = findBone(f4Name)?.getWorldPosition(new THREE.Vector3());
+    const thIdx = addHelperBone(haName, f0Name, 0.26, `Bip01 ${side} ThumbThenar`, false);
+    const tmIdx = addHelperBone(haName, f0Name, 0.36, `Bip01 ${side} ThumbMeta`, true);
+    const imIdx = addHelperBone(haName, f1Name, 0.38, `Bip01 ${side} IndexMeta`, true);
+    const mmIdx = addHelperBone(haName, f2Name, 0.38, `Bip01 ${side} MidMeta`, true);
+    const rmIdx = addHelperBone(haName, f3Name, 0.40, `Bip01 ${side} RingMeta`, true);
+    const pmIdx = addHelperBone(haName, f4Name, 0.42, `Bip01 ${side} PinkyMeta`, true);
 
-    // 4 arm/wrist twist smoothing bones + all 5 anatomical metacarpal palm rays
-    const dtIdx = addTwistChild(uaName, faName, 0.22, `Bip01 ${side} Deltoid`, false);
-    const utIdx = addTwistChild(uaName, faName, 0.62, `Bip01 ${side} UpArmTwist`, false);
-    const ftIdx = addTwistChild(faName, haName, 0.46, `Bip01 ${side} ForeTwist`, false);
-    const wrIdx = addTwistChild(faName, haName, 0.82, `Bip01 ${side} WristRoll`, false);
+    const ikIdx = addHelperBone(`Bip01 ${side} IndexMeta`, f1Name, 0.92, `Bip01 ${side} IndexKnuckle`, false);
+    const mkIdx = addHelperBone(`Bip01 ${side} MidMeta`, f2Name, 0.92, `Bip01 ${side} MidKnuckle`, false);
+    const ukIdx = addHelperBone(`Bip01 ${side} RingMeta`, f3Name, 0.92, `Bip01 ${side} UlnarKnuckle`, false);
 
-    const tmIdx = addTwistChild(haName, f0Name, 0.34, `Bip01 ${side} ThumbMeta`, true);
-    const imIdx = addTwistChild(haName, f1Name, 0.38, `Bip01 ${side} IndexMeta`, true);
-    const mmIdx = addTwistChild(haName, f2Name, 0.38, `Bip01 ${side} MidMeta`, true);
-    const rmIdx = addTwistChild(haName, f3Name, 0.4, `Bip01 ${side} RingMeta`, true);
-    const pmIdx = addTwistChild(haName, f4Name, 0.42, `Bip01 ${side} PinkyMeta`, true);
+    injectedSides.push({
+      side,
+      caIdx: findBoneIdx(refSkel, caName),
+      uaIdx: findBoneIdx(refSkel, uaName),
+      faIdx: findBoneIdx(refSkel, faName),
+      haIdx: findBoneIdx(refSkel, haName),
+      ccIdx,
+      dtIdx,
+      utIdx,
+      epIdx,
+      ftIdx,
+      wrIdx,
+      wbIdx,
+      thIdx,
+      tmIdx,
+      imIdx,
+      mmIdx,
+      rmIdx,
+      pmIdx,
+      ikIdx,
+      mkIdx,
+      ukIdx,
+      clPos: findBone(caName)?.getWorldPosition(new THREE.Vector3()),
+      shPos: findBone(uaName)?.getWorldPosition(new THREE.Vector3()),
+      elPos: findBone(faName)?.getWorldPosition(new THREE.Vector3()),
+      wrPos: findBone(haName)?.getWorldPosition(new THREE.Vector3()),
+      f0Pos: findBone(f0Name)?.getWorldPosition(new THREE.Vector3()),
+      f1Pos: findBone(f1Name)?.getWorldPosition(new THREE.Vector3()),
+      f2Pos: findBone(f2Name)?.getWorldPosition(new THREE.Vector3()),
+      f3Pos: findBone(f3Name)?.getWorldPosition(new THREE.Vector3()),
+      f4Pos: findBone(f4Name)?.getWorldPosition(new THREE.Vector3()),
+    });
+  });
 
-    if (!shPos || !elPos || !wrPos || !f0Pos || !f1Pos || !f2Pos || !f4Pos) return;
+  const vWorld = new THREE.Vector3();
+  const vDelta = new THREE.Vector3();
 
-    const uaAxis = elPos.clone().sub(shPos);
-    const uaLenSq = Math.max(1e-5, uaAxis.lengthSq());
-    const faAxis = wrPos.clone().sub(elPos);
-    const faLenSq = Math.max(1e-5, faAxis.lengthSq());
-    const palmAxis = f2Pos.clone().sub(wrPos);
-    const palmLenSq = Math.max(1e-5, palmAxis.lengthSq());
-    const palmAcross = f1Pos.clone().sub(f4Pos);
-    const palmWSq = Math.max(1e-5, palmAcross.lengthSq());
+  // Apply vertex weight transfers across EVERY mesh primitive (including Mesh_static prim 0 body suit & hands!)
+  for (const sm of targetMeshes) {
+    const pos = sm.geometry.attributes.position as THREE.BufferAttribute;
+    const ji = sm.geometry.attributes.skinIndex as THREE.BufferAttribute;
+    const wt = sm.geometry.attributes.skinWeight as THREE.BufferAttribute;
+    if (!pos || !ji || !wt) continue;
 
-    for (let i = 0; i < pos.count; i++) {
-      vWorld.fromBufferAttribute(pos, i).applyMatrix4(qMeshBind);
-
-      const tUa = vWorld.clone().sub(shPos).dot(uaAxis) / uaLenSq;
-      if (tUa > 0.02 && tUa < 0.45) {
-        transferVertexWeight(i, uaIdx, dtIdx, smoothstep(0.02, 0.25, tUa) * (1 - smoothstep(0.25, 0.45, tUa)) * 0.65);
-      } else if (tUa >= 0.45 && tUa < 1.15) {
-        transferVertexWeight(i, uaIdx, utIdx, smoothstep(0.42, 0.92, tUa) * 0.85);
+    for (const s of injectedSides) {
+      if (!s.clPos || !s.shPos || !s.elPos || !s.wrPos || !s.f0Pos || !s.f1Pos || !s.f2Pos || !s.f3Pos || !s.f4Pos) {
+        continue;
       }
+      const clAxis = s.shPos.clone().sub(s.clPos);
+      const clLenSq = Math.max(1e-5, clAxis.lengthSq());
+      const uaAxis = s.elPos.clone().sub(s.shPos);
+      const uaLenSq = Math.max(1e-5, uaAxis.lengthSq());
+      const faAxis = s.wrPos.clone().sub(s.elPos);
+      const faLenSq = Math.max(1e-5, faAxis.lengthSq());
+      const palmAxis = s.f2Pos.clone().sub(s.wrPos);
+      const palmLenSq = Math.max(1e-5, palmAxis.lengthSq());
+      const palmAcross = s.f1Pos.clone().sub(s.f4Pos);
+      const palmWSq = Math.max(1e-5, palmAcross.lengthSq());
 
-      const tFa = vWorld.clone().sub(elPos).dot(faAxis) / faLenSq;
-      if (tFa > 0.16 && tFa < 0.66) {
-        transferVertexWeight(i, faIdx, ftIdx, smoothstep(0.16, 0.55, tFa) * 0.72);
-      } else if (tFa >= 0.66 && tFa < 1.08) {
-        transferVertexWeight(i, faIdx, wrIdx, smoothstep(0.62, 0.96, tFa) * 0.88);
-      }
+      for (let i = 0; i < pos.count; i++) {
+        vWorld.fromBufferAttribute(pos, i).applyMatrix4(qMeshBind);
 
-      const tLong = vWorld.clone().sub(wrPos).dot(palmAxis) / palmLenSq;
-      const tAcross = vWorld.clone().sub(f1Pos).dot(palmAcross) / palmWSq;
-      if (vWorld.distanceTo(f0Pos) < 0.048 && tLong > -0.1 && tLong < 0.75) {
-        transferVertexWeight(i, haIdx, tmIdx, 0.75);
-      } else if (tLong > 0.18 && tLong < 1.08) {
-        const longBand = smoothstep(0.18, 0.75, tLong);
-        if (tAcross > -0.22) {
-          transferVertexWeight(i, haIdx, imIdx, longBand * 0.72);
-        } else if (tAcross > -0.52) {
-          transferVertexWeight(i, haIdx, mmIdx, longBand * 0.65);
-        } else if (tAcross > -0.82) {
-          transferVertexWeight(i, haIdx, rmIdx, longBand * 0.75);
-        } else {
-          transferVertexWeight(i, haIdx, pmIdx, longBand * 0.84);
+        const tCl = vDelta.copy(vWorld).sub(s.clPos).dot(clAxis) / clLenSq;
+        if (tCl > 0.55 && tCl < 1.25 && vWorld.distanceTo(s.shPos) < 0.14) {
+          transferVertexWeight(ji, wt, i, s.caIdx, s.ccIdx, smoothstep(0.55, 0.98, tCl) * 0.62);
+        }
+
+        const tUa = vDelta.copy(vWorld).sub(s.shPos).dot(uaAxis) / uaLenSq;
+        if (tUa > 0.01 && tUa < 0.44) {
+          transferVertexWeight(
+            ji,
+            wt,
+            i,
+            s.uaIdx,
+            s.dtIdx,
+            smoothstep(0.01, 0.22, tUa) * (1 - smoothstep(0.24, 0.44, tUa)) * 0.72,
+          );
+        } else if (tUa >= 0.44 && tUa < 1.12) {
+          transferVertexWeight(ji, wt, i, s.uaIdx, s.utIdx, smoothstep(0.42, 0.9, tUa) * 0.86);
+        }
+
+        const tFa = vDelta.copy(vWorld).sub(s.elPos).dot(faAxis) / faLenSq;
+        if (tFa > -0.08 && tFa < 0.22) {
+          const pad = (1 - smoothstep(0.05, 0.22, tFa)) * smoothstep(-0.08, 0.02, tFa);
+          transferVertexWeight(ji, wt, i, s.faIdx, s.epIdx, pad * 0.65);
+        } else if (tFa >= 0.22 && tFa < 0.64) {
+          transferVertexWeight(ji, wt, i, s.faIdx, s.ftIdx, smoothstep(0.22, 0.56, tFa) * 0.74);
+        } else if (tFa >= 0.64 && tFa < 1.08) {
+          transferVertexWeight(ji, wt, i, s.faIdx, s.wrIdx, smoothstep(0.62, 0.94, tFa) * 0.88);
+        }
+
+        const tLong = vDelta.copy(vWorld).sub(s.wrPos).dot(palmAxis) / palmLenSq;
+        const tAcross = vDelta.copy(vWorld).sub(s.f1Pos).dot(palmAcross) / palmWSq;
+
+        if (tLong >= -0.08 && tLong < 0.22 && vWorld.distanceTo(s.wrPos) < 0.065) {
+          const heelFade = 1 - smoothstep(0.04, 0.22, tLong);
+          transferVertexWeight(ji, wt, i, s.haIdx, s.wbIdx, heelFade * 0.58);
+        } else if (vWorld.distanceTo(s.f0Pos) < 0.048 && tLong > -0.04 && tLong < 0.65) {
+          transferVertexWeight(ji, wt, i, s.haIdx, s.thIdx, 0.42);
+          transferVertexWeight(ji, wt, i, s.haIdx, s.tmIdx, 0.55);
+        } else if (tLong >= 0.2 && tLong < 1.08) {
+          const longBand = smoothstep(0.2, 0.78, tLong);
+          const knuckleBand = smoothstep(0.7, 1.02, tLong) * 0.36;
+          if (tAcross > -0.22) {
+            transferVertexWeight(ji, wt, i, s.haIdx, s.imIdx, longBand * 0.72);
+            if (knuckleBand > 0.02) transferVertexWeight(ji, wt, i, s.imIdx, s.ikIdx, knuckleBand);
+          } else if (tAcross > -0.52) {
+            transferVertexWeight(ji, wt, i, s.haIdx, s.mmIdx, longBand * 0.68);
+            if (knuckleBand > 0.02) transferVertexWeight(ji, wt, i, s.mmIdx, s.mkIdx, knuckleBand);
+          } else if (tAcross > -0.82) {
+            transferVertexWeight(ji, wt, i, s.haIdx, s.rmIdx, longBand * 0.76);
+            if (knuckleBand > 0.02) transferVertexWeight(ji, wt, i, s.rmIdx, s.ukIdx, knuckleBand);
+          } else {
+            transferVertexWeight(ji, wt, i, s.haIdx, s.pmIdx, longBand * 0.85);
+            if (knuckleBand > 0.02) transferVertexWeight(ji, wt, i, s.pmIdx, s.ukIdx, knuckleBand);
+          }
         }
       }
     }
-  });
-
-  // Ensure GPU bone texture & uniform arrays match the augmented 98-bone skeleton
-  if (skel.boneTexture) {
-    skel.boneTexture.dispose();
-    skel.boneTexture = null;
+    ji.needsUpdate = true;
+    wt.needsUpdate = true;
   }
-  skel.boneMatrices = new Float32Array(skel.bones.length * 16);
-  ji.needsUpdate = true;
-  wt.needsUpdate = true;
+
+  for (const sk of uniqueSkeletons) {
+    if (sk.boneTexture) {
+      sk.boneTexture.dispose();
+      sk.boneTexture = null;
+    }
+    sk.boneMatrices = new Float32Array(sk.bones.length * 16);
+  }
 }
 
 // Reusable scratch math objects (zero per-frame GC allocation)
@@ -561,15 +673,26 @@ export class Bip01PoseRetargeter {
     R: new THREE.Matrix4(),
   };
   private phalanges: Record<Side, PhalanxBind[]> = { L: [], R: [] };
+  private clavicleCap: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private deltoid: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private upArmTwist: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private elbowPad: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private foreTwist: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private wristRoll: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private wristBridge: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private thumbThenar: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private thumbMeta: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private indexMeta: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private midMeta: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private ringMeta: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
   private pinkyMeta: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private indexKnuckle: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private midKnuckle: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private ulnarKnuckle: Record<Side, JointBind | undefined> = { L: undefined, R: undefined };
+  private foreNormalInUpperRest: Record<Side, THREE.Vector3> = {
+    L: new THREE.Vector3(0, 0, 1),
+    R: new THREE.Vector3(0, 0, 1),
+  };
   private spineBinds: JointBind[] = [];
   private neckBind?: JointBind;
   private headBind?: LimbBind;
@@ -653,15 +776,31 @@ export class Bip01PoseRetargeter {
       captureLimb(`Bip01 ${side} Forearm`, `Bip01 ${side} Hand`, new THREE.Vector3(0, 0, 1), across);
       captureLimb(`Bip01 ${side} Hand`, `Bip01 ${side} Finger2`, new THREE.Vector3(0, 0, 1), across);
 
+      this.clavicleCap[side] = captureJoint(`Bip01 ${side} ClavicleCap`);
       this.deltoid[side] = captureJoint(`Bip01 ${side} Deltoid`);
       this.upArmTwist[side] = captureJoint(`Bip01 ${side} UpArmTwist`);
+      this.elbowPad[side] = captureJoint(`Bip01 ${side} ElbowPad`);
       this.foreTwist[side] = captureJoint(`Bip01 ${side} ForeTwist`);
       this.wristRoll[side] = captureJoint(`Bip01 ${side} WristRoll`);
+      this.wristBridge[side] = captureJoint(`Bip01 ${side} WristBridge`);
+      this.thumbThenar[side] = captureJoint(`Bip01 ${side} ThumbThenar`);
       this.thumbMeta[side] = captureJoint(`Bip01 ${side} ThumbMeta`);
       this.indexMeta[side] = captureJoint(`Bip01 ${side} IndexMeta`);
       this.midMeta[side] = captureJoint(`Bip01 ${side} MidMeta`);
       this.ringMeta[side] = captureJoint(`Bip01 ${side} RingMeta`);
       this.pinkyMeta[side] = captureJoint(`Bip01 ${side} PinkyMeta`);
+      this.indexKnuckle[side] = captureJoint(`Bip01 ${side} IndexKnuckle`);
+      this.midKnuckle[side] = captureJoint(`Bip01 ${side} MidKnuckle`);
+      this.ulnarKnuckle[side] = captureJoint(`Bip01 ${side} UlnarKnuckle`);
+
+      const upperBind = this.limbs[`Bip01 ${side} UpperArm`];
+      const foreBind = this.limbs[`Bip01 ${side} Forearm`];
+      if (upperBind && foreBind) {
+        this.foreNormalInUpperRest[side]
+          .copy(foreBind.bindNormalRoot)
+          .applyQuaternion(upperBind.bindRootQuat.clone().invert())
+          .normalize();
+      }
 
       const handBind = this.limbs[`Bip01 ${side} Hand`];
       if (!handBind) return;
@@ -686,6 +825,7 @@ export class Bip01PoseRetargeter {
         this.phalanges[side].push({
           bone,
           restLocalQuat: bone.quaternion.clone(),
+          zeroLocalQuat: bone.quaternion.clone(),
           bindRootQuat,
           bindDirRoot,
           bindZRoot,
@@ -695,6 +835,29 @@ export class Bip01PoseRetargeter {
           iA: def.iA,
           iB: def.iB,
         });
+      }
+
+      // Calibrate flat zero-curl local quaternions for Fingers 1..4 so 0 rad = laser-straight (cancels GLB rest curl)
+      const handHingeZRoot = (
+        side === 'R' ? handBind.bindNormalRoot.clone() : handBind.bindNormalRoot.clone().negate()
+      ).normalize();
+      const thumbDirSide = handBind.bindNormalRoot.clone().normalize();
+      const REST_SPLAY_INIT = [0, 0.12, 0.01, -0.07, -0.16];
+      const flatQ = new THREE.Quaternion();
+      for (const pb of this.phalanges[side]) {
+        if (pb.fingerIdx === 0) continue;
+        const targetDir = handBind.bindDirRoot
+          .clone()
+          .addScaledVector(thumbDirSide, pb.jointIdx === 0 ? REST_SPLAY_INIT[pb.fingerIdx] : 0)
+          .normalize();
+        this.solvePhalanxToFrame(pb, targetDir, handHingeZRoot, flatQ);
+        pb.zeroLocalQuat.copy(flatQ);
+        pb.bone.quaternion.copy(flatQ);
+        pb.bone.updateMatrixWorld(true);
+      }
+      for (const pb of this.phalanges[side]) {
+        pb.bone.quaternion.copy(pb.restLocalQuat);
+        pb.bone.updateMatrixWorld(true);
       }
     });
 
@@ -932,15 +1095,22 @@ export class Bip01PoseRetargeter {
       blend,
     );
     for (const j of [
+      this.clavicleCap[side],
       this.deltoid[side],
       this.upArmTwist[side],
+      this.elbowPad[side],
       this.foreTwist[side],
       this.wristRoll[side],
+      this.wristBridge[side],
+      this.thumbThenar[side],
       this.thumbMeta[side],
       this.indexMeta[side],
       this.midMeta[side],
       this.ringMeta[side],
       this.pinkyMeta[side],
+      this.indexKnuckle[side],
+      this.midKnuckle[side],
+      this.ulnarKnuckle[side],
     ]) {
       if (j) {
         j.bone.quaternion.slerp(j.restLocalQuat, blend);
@@ -1049,24 +1219,31 @@ export class Bip01PoseRetargeter {
     );
     this.orientLimb('Bip01 R Hand', rHandDir, rHandAcross, 1);
 
-    // Dual-stage forearm + wrist roll progression for seamless cuff twist
+    // Smooth progressive cuff rotation & neutral wrist bend across ForeTwist -> WristRoll -> WristBridge
     const rHandBind = this.limbs['Bip01 R Hand'];
     if (rHandBind) {
-      _qRel.copy(rHandBind.restLocalQuat).invert().multiply(rHandBind.bone.quaternion);
+      // Express Hand delta in Forearm parent space: D_fore = qHand * inv(restLocalQuat)
+      _qRel.copy(rHandBind.restLocalQuat).invert();
+      _qRel.premultiply(rHandBind.bone.quaternion);
       _qTwist.set(_qRel.x, 0, 0, _qRel.w);
       if (_qTwist.lengthSq() > 1e-6) {
         _qTwist.normalize();
         if (_qTwist.w < 0) _qTwist.set(-_qTwist.x, 0, 0, -_qTwist.w);
         const ftR = this.foreTwist.R;
         if (ftR) {
-          ftR.bone.quaternion.copy(ftR.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.45));
+          ftR.bone.quaternion.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.35)).multiply(ftR.restLocalQuat);
           ftR.bone.updateMatrixWorld(true);
         }
         const wrR = this.wristRoll.R;
         if (wrR) {
-          wrR.bone.quaternion.copy(wrR.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.78));
+          wrR.bone.quaternion.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.65)).multiply(wrR.restLocalQuat);
           wrR.bone.updateMatrixWorld(true);
         }
+      }
+      const wbR = this.wristBridge.R;
+      if (wbR) {
+        wbR.bone.quaternion.copy(_qDelta.set(0, 0, 0, 1).slerp(_qRel, 0.48)).multiply(wbR.restLocalQuat);
+        wbR.bone.updateMatrixWorld(true);
       }
     }
 
@@ -1120,83 +1297,187 @@ export class Bip01PoseRetargeter {
   }
 
   /**
-   * Aligns Hand to exact palm basis (_basisY = acrossVec!), applies ForeTwist pronation relief +
-   * PalmArch cupping, and solves all 15 phalanges via hybrid 3D vector + anatomical fist flexion.
+   * Aligns Hand cleanly within anatomical radiocarpal flexion bounds, shares residual pronation
+   * smoothly across ForeTwist / WristRoll / WristBridge, cups the 5-ray palm + dorsal knuckles,
+   * and solves all 15 phalanges via isotropic biomechanical hinge angles (no sideways twist).
    */
-  private applyFingers3D(side: Side, hand: PoseLandmark[], blend: number) {
+  private applyFingers3D(
+    side: Side,
+    hand: PoseLandmark[],
+    blend: number,
+    ikForeDir?: THREE.Vector3,
+  ) {
     const signX = side === 'L' ? 1 : -1;
     const pts: THREE.Vector3[] = new Array(21);
     const w0 = hand[0];
     for (let i = 0; i < 21; i++) {
       const p = hand[i];
       pts[i] = new THREE.Vector3(
-        p.x - w0.x,
+        (p.x - w0.x) * MP_VIDEO_ASPECT,
         -(p.y - w0.y),
-        -((p.z ?? 0) - (w0.z ?? 0)),
+        -((p.z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
       );
+    }
+
+    const palmRaw = pts[9].clone().sub(pts[0]);
+    const acrossRaw = pts[5].clone().sub(pts[17]);
+    if (palmRaw.lengthSq() < 1e-6 || acrossRaw.lengthSq() < 1e-6) return;
+
+    // Recover foreshortened depth Z uniformly when hand points forward toward the camera (e.g. "you")
+    const width2D = Math.hypot(acrossRaw.x, acrossRaw.y);
+    const palm2D = Math.hypot(palmRaw.x, palmRaw.y);
+    if (width2D > 0.025 && palm2D < width2D * 1.12) {
+      const zBoost = clamp((width2D * 1.18) / Math.max(0.035, palm2D), 1, 2.05);
+      for (let i = 0; i < 21; i++) pts[i].z *= zBoost;
     }
 
     const palmDir = pts[9].clone().sub(pts[0]);
     const acrossVec = pts[5].clone().sub(pts[17]);
-    if (palmDir.lengthSq() < 1e-6 || acrossVec.lengthSq() < 1e-6) return;
-
-    const palmLen = Math.max(0.04, palmDir.length());
+    const palmLen = Math.max(0.045, palmDir.length());
     palmDir.normalize();
     acrossVec.normalize();
 
-    // _basisX = wrist->middle, _basisY = index->pinky (matches captureLimb!), _basisZ = chiral normal
+    // Prevent unnatural >58deg sharp wrist kinks that crush the white sleeve cuff
+    if (ikForeDir) {
+      const dotFore = clamp(palmDir.dot(ikForeDir), -1, 1);
+      const maxWristRad = 1.02;
+      if (dotFore < Math.cos(maxWristRad)) {
+        const ang = Math.acos(dotFore);
+        const keep = clamp(maxWristRad / ang, 0.35, 1);
+        palmDir.copy(ikForeDir).lerp(palmDir, keep).normalize();
+      }
+    }
+
+    // _basisX = wrist->middle, _basisY = pinky->index (matches captureLimb!), _basisZ = chiral normal
     makeOrthonormalFrame(palmDir, acrossVec, _basisX, _basisY, _basisZ);
     _mHand.makeBasis(_basisX, _basisY, _basisZ);
 
-    // Orient Hand along exact palm direction AND exact index-pinky across axis (_basisY, NOT _basisZ)
+    // Orient Hand along exact palm direction & across axis (_basisY)
     this.orientLimb(`Bip01 ${side} Hand`, _basisX, _basisY, blend);
 
-    // Dual-stage Swing-Twist along ForeTwist (45%) & WristRoll (78%) for seamless forearm-hand rotation
+    // Distribute cuff twist & radiocarpal bend cushion cleanly across ForeTwist / WristRoll / WristBridge in Forearm space
     const handBind = this.limbs[`Bip01 ${side} Hand`];
     if (handBind) {
-      _qRel.copy(handBind.restLocalQuat).invert().multiply(handBind.bone.quaternion);
+      _qRel.copy(handBind.restLocalQuat).invert();
+      _qRel.premultiply(handBind.bone.quaternion);
+      if (_qRel.w < 0) _qRel.set(-_qRel.x, -_qRel.y, -_qRel.z, -_qRel.w);
       _qTwist.set(_qRel.x, 0, 0, _qRel.w);
       if (_qTwist.lengthSq() > 1e-6) {
         _qTwist.normalize();
         if (_qTwist.w < 0) _qTwist.set(-_qTwist.x, 0, 0, -_qTwist.w);
         const ft = this.foreTwist[side];
         if (ft) {
-          _qTarget.copy(ft.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.45));
+          _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.36)).multiply(ft.restLocalQuat);
           ft.bone.quaternion.slerp(_qTarget, blend * 0.88);
           ft.bone.updateMatrixWorld(true);
         }
         const wr = this.wristRoll[side];
         if (wr) {
-          _qTarget.copy(wr.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.78));
+          _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qTwist, 0.68)).multiply(wr.restLocalQuat);
           wr.bone.quaternion.slerp(_qTarget, blend * 0.9);
           wr.bone.updateMatrixWorld(true);
         }
       }
+      const wb = this.wristBridge[side];
+      if (wb) {
+        _qTarget.copy(_qDelta.set(0, 0, 0, 1).slerp(_qRel, 0.48)).multiply(wb.restLocalQuat);
+        wb.bone.quaternion.slerp(_qTarget, blend * 0.9);
+        wb.bone.updateMatrixWorld(true);
+      }
     }
 
-    // Measure curl ratio [0=straight open .. 1=tight fist] per finger (1..4) from tip-to-MCP compaction
+    // Chiral palm basis: eForward = wrist->midMCP, eThumbEdge = pinky->index, ePalmOut = true palm side
+    const eForward = _basisX;
+    const eThumbEdge = _basisY;
+    const ePalmOut = (side === 'R' ? _basisZ.clone().negate() : _basisZ.clone()).normalize();
+
+    // Measure curl ratio [0=straight open .. 1=tight fist] via BOTH tip compaction AND palmward fold
     const fingerCurl = [0, 0, 0, 0, 0];
+    const fingerMcpFlex = [0, 0, 0, 0, 0];
+    const fingerMcpYaw = [0, 0, 0, 0, 0];
+    const fingerPipFlex = [0, 0, 0, 0, 0];
+    const fingerDipFlex = [0, 0, 0, 0, 0];
+    const REST_SPLAY = [0, 0.14, 0.01, -0.07, -0.17];
+
     for (let f = 1; f <= 4; f++) {
       const base = f * 4 + 1;
       const mcp = pts[base];
       const pip = pts[base + 1];
       const dip = pts[base + 2];
       const tip = pts[base + 3];
-      const segSum = Math.max(
-        palmLen * 0.65,
-        mcp.distanceTo(pip) + pip.distanceTo(dip) + dip.distanceTo(tip),
-      );
+
+      const s0 = pip.clone().sub(mcp);
+      const s1 = dip.clone().sub(pip);
+      const s2 = tip.clone().sub(dip);
+      const l0 = s0.length();
+      const l1 = s1.length();
+      const l2 = s2.length();
+
+      const segSum = Math.max(palmLen * 0.65, l0 + l1 + l2);
       const reach = mcp.distanceTo(tip) / segSum;
-      fingerCurl[f] = smoothstep(0.68, 0.24, reach);
+      const tipCompact = smoothstep(0.74, 0.24, reach);
+
+      const u0 = l0 > 1e-4 ? s0.clone().divideScalar(l0) : eForward.clone();
+      const u1 = l1 > 1e-4 ? s1.clone().divideScalar(l1) : u0.clone();
+      const u2 = l2 > 1e-4 ? s2.clone().divideScalar(l2) : u1.clone();
+
+      // Fingertip close to wrist + curled distal segments distinguishes tight fist/tucked fingers from straight pointing
+      const tipToWristRatio = tip.distanceTo(pts[0]) / palmLen;
+      const wristCompact =
+        smoothstep(1.24, 0.78, tipToWristRatio) * smoothstep(0.88, 0.18, u0.dot(u2));
+
+      const curl = clamp(Math.max(tipCompact, wristCompact), 0, 1);
+      fingerCurl[f] = curl;
+
+      const fwd0 = s0.dot(eForward);
+      const palm0 = s0.dot(ePalmOut);
+      const side0 = s0.dot(eThumbEdge);
+
+      const measMcpFlex = clamp(Math.atan2(palm0, fwd0), -0.16, 1.56);
+      const rawAbd = clamp(
+        Math.atan2(side0, Math.hypot(fwd0, palm0)) - REST_SPLAY[f],
+        -0.32,
+        0.32,
+      );
+      const measYaw = (side === 'R' ? -1 : 1) * rawAbd;
+
+      const straightAtten = smoothstep(0.97, 0.78, reach);
+      const pipBendRaw = (l1 > 0.012 ? Math.acos(clamp(u0.dot(u1), -1, 1)) : 0) * straightAtten;
+      const dipBendRaw = (l2 > 0.01 ? Math.acos(clamp(u1.dot(u2), -1, 1)) : 0) * straightAtten;
+      const fistMcp = FIST_FLEX_ANGLES[f][0] * curl;
+      const fistPip = FIST_FLEX_ANGLES[f][1] * curl;
+      const fistDip = FIST_FLEX_ANGLES[f][2] * curl;
+
+      const fistMix = smoothstep(0.3, 0.76, curl);
+      fingerMcpFlex[f] = clamp(
+        measMcpFlex * (1 - fistMix * 0.9) + fistMcp * (fistMix * 0.9),
+        -0.16,
+        1.64,
+      );
+      fingerMcpYaw[f] =
+        measYaw * (1 - fistMix * 0.92) + FIST_CONVERGE_YAW[f] * signX * (fistMix * 0.92);
+      fingerPipFlex[f] = clamp(
+        Math.max(pipBendRaw * (1 - fistMix * 0.85) + fistPip * (fistMix * 0.85), curl * 1.68),
+        0.02,
+        2.08,
+      );
+      fingerDipFlex[f] = clamp(
+        Math.max(
+          dipBendRaw * (1 - fistMix * 0.85) + fistDip * (fistMix * 0.85),
+          fingerPipFlex[f] * 0.68 * curl,
+        ),
+        0.02,
+        1.5,
+      );
     }
     const avgFingerCurl = (fingerCurl[1] + fingerCurl[2] + fingerCurl[3] + fingerCurl[4]) * 0.25;
 
-    // 5-ray anatomical Metacarpal palm arching (Index -> Pinky + Thumb)
-    const driveMeta = (jb: JointBind | undefined, rx: number, ry: number, rz: number) => {
+    // 5-ray anatomical Metacarpal palm arching + dorsal knuckle bend relief
+    const driveMeta = (jb: JointBind | undefined, rx: number, ry: number, rz: number, rate = 0.8) => {
       if (!jb) return;
       _euler.set(rx, ry, rz);
       _qTarget.copy(jb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-      jb.bone.quaternion.slerp(_qTarget, blend * 0.8);
+      jb.bone.quaternion.slerp(_qTarget, blend * rate);
       jb.bone.updateMatrixWorld(true);
     };
     driveMeta(this.indexMeta[side], signX * fingerCurl[1] * 0.03, 0, fingerCurl[1] * 0.04);
@@ -1206,45 +1487,75 @@ export class Bip01PoseRetargeter {
     const pinkyCup = Math.max(fingerCurl[3], fingerCurl[4]) * 0.28 + avgFingerCurl * 0.1;
     driveMeta(this.pinkyMeta[side], -signX * pinkyCup * 0.68, 0, pinkyCup);
 
-    // Measure thumb opposition across palm for tight closed fists ('S' / 'A') vs open splayed thumb ('L' / 'W')
-    const thumbAcrossDot = pts[4].clone().sub(pts[2]).normalize().dot(acrossVec);
+    driveMeta(this.indexKnuckle[side], 0, 0, Math.max(0, fingerMcpFlex[1]) * 0.22);
+    driveMeta(this.midKnuckle[side], 0, 0, Math.max(0, fingerMcpFlex[2]) * 0.22);
+    driveMeta(
+      this.ulnarKnuckle[side],
+      0,
+      0,
+      Math.max(0, (fingerMcpFlex[3] + fingerMcpFlex[4]) * 0.5) * 0.22,
+    );
+
+    // Measure thumb opposition across palm + drive anatomical Thenar CMC pad
+    const tSeg0 = pts[2].clone().sub(pts[1]);
+    const tSeg1 = pts[3].clone().sub(pts[2]);
+    const tSeg2 = pts[4].clone().sub(pts[3]);
+    const thumbAcrossDot = pts[4].clone().sub(pts[2]).normalize().dot(eThumbEdge);
     const thumbTipToPinky = pts[4].distanceTo(pts[17]) / palmLen;
     const isFistThumb =
-      avgFingerCurl > 0.55 && (thumbAcrossDot < -0.15 || thumbTipToPinky < 1.15);
-    const thumbMetaAmt = isFistThumb ? 0.52 : smoothstep(1.3, 0.55, thumbTipToPinky) * 0.42;
-    driveMeta(this.thumbMeta[side], signX * thumbMetaAmt * 0.35, 0, thumbMetaAmt * 0.42);
+      avgFingerCurl > 0.52 && (thumbAcrossDot < -0.1 || thumbTipToPinky < 1.15);
+    const thumbMetaAmt = isFistThumb ? 0.68 : smoothstep(1.3, 0.55, thumbTipToPinky) * 0.45;
+    driveMeta(this.thumbThenar[side], signX * thumbMetaAmt * 0.48, 0, thumbMetaAmt * 0.25);
+    driveMeta(this.thumbMeta[side], signX * thumbMetaAmt * 0.58, 0, thumbMetaAmt * 0.3);
+
+    // Precompute clean thumb 1-DOF IP/MCP hinge angles (prevents MediaPipe DIP axial twist)
+    const tu0 = tSeg0.lengthSq() > 1e-6 ? tSeg0.clone().normalize() : eForward.clone();
+    const tu1 = tSeg1.lengthSq() > 1e-6 ? tSeg1.clone().normalize() : tu0.clone();
+    const tu2 = tSeg2.lengthSq() > 1e-6 ? tSeg2.clone().normalize() : tu1.clone();
+    const thumbMcpBend = clamp(Math.acos(clamp(tu0.dot(tu1), -1, 1)), 0, 1.05);
+    const thumbIpBend = clamp(Math.acos(clamp(tu1.dot(tu2), -1, 1)), 0, 1.18);
 
     const q3D = new THREE.Quaternion();
     const qFist = new THREE.Quaternion();
+    const thumbStableHint = eThumbEdge
+      .clone()
+      .addScaledVector(eForward, 0.45)
+      .addScaledVector(ePalmOut, 0.35)
+      .normalize();
 
     for (const pb of this.phalanges[side]) {
-      _vSeg.copy(pts[pb.iB]).sub(pts[pb.iA]);
-      if (_vSeg.lengthSq() < 1e-8) continue;
-      _vSeg.normalize();
-      _vHint.copy(pb.zInHandBasis).applyMatrix4(_mHand);
-
-      this.solvePhalanxToFrame(pb, _vSeg, _vHint, q3D);
-
       if (pb.fingerIdx === 0) {
-        if (isFistThumb) {
-          // Wrap thumb cleanly over/across index-middle proximal knuckles without clipping inside palm
-          const flexZ = pb.jointIdx === 0 ? 0.55 : pb.jointIdx === 1 ? 0.68 : 0.45;
-          const tuckY = pb.jointIdx === 0 ? signX * 0.25 : 0;
-          _euler.set(0, tuckY, flexZ);
-          qFist.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-          const fistMix = smoothstep(0.55, 0.85, avgFingerCurl);
-          q3D.slerp(qFist, fistMix * 0.85);
+        if (pb.jointIdx === 0) {
+          _vSeg.copy(pts[pb.iB]).sub(pts[pb.iA]);
+          if (_vSeg.lengthSq() < 1e-8) continue;
+          _vSeg.normalize();
+          _vHint.copy(thumbStableHint);
+          this.solvePhalanxToFrame(pb, _vSeg, _vHint, q3D);
+          if (isFistThumb) {
+            // Tuck thumb inward across the curled middle/ring knuckles (+Y on R / -Y on L pulls across palm)
+            _euler.set(0, -signX * 0.52, 0.26);
+            qFist.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
+            q3D.slerp(qFist, smoothstep(0.48, 0.78, avgFingerCurl) * 0.9);
+          }
+        } else {
+          const meas = pb.jointIdx === 1 ? thumbMcpBend : thumbIpBend;
+          const fistFlex = pb.jointIdx === 1 ? 0.55 : 0.42;
+          const flex = isFistThumb
+            ? meas * 0.2 + fistFlex * 0.8
+            : meas;
+          _euler.set(0, 0, flex);
+          q3D.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
         }
       } else {
-        const curlAmt = fingerCurl[pb.fingerIdx];
-        if (curlAmt > 0.04) {
-          // Pure anatomical +Z flexion curl (closes Finger -> palm) with slight convergence at MCP
-          const flex = FIST_FLEX_ANGLES[pb.fingerIdx][pb.jointIdx] * curlAmt;
-          const yaw = pb.jointIdx === 0 ? FIST_CONVERGE_YAW[pb.fingerIdx] * curlAmt : 0;
-          _euler.set(0, yaw * signX, flex);
-          qFist.copy(pb.restLocalQuat).multiply(_qDelta.setFromEuler(_euler));
-          q3D.slerp(qFist, curlAmt);
+        const f = pb.fingerIdx;
+        if (pb.jointIdx === 0) {
+          _euler.set(0, fingerMcpYaw[f], fingerMcpFlex[f] * 0.94);
+        } else if (pb.jointIdx === 1) {
+          _euler.set(0, 0, fingerPipFlex[f]);
+        } else {
+          _euler.set(0, 0, fingerDipFlex[f]);
         }
+        q3D.copy(pb.zeroLocalQuat).multiply(_qDelta.setFromEuler(_euler));
       }
 
       pb.bone.quaternion.slerp(q3D, blend);
@@ -1403,12 +1714,20 @@ export class Bip01PoseRetargeter {
 
       const liftY = clamp((wrV.y + 0.08) * 0.18, -0.01, 0.045);
       const shAnchor = new THREE.Vector3(signX * 0.21, liftY * 0.6, -0.025);
+      const clavBind = this.limbs[`Bip01 ${side} Clavicle`];
       this.orientLimb(
         `Bip01 ${side} Clavicle`,
         new THREE.Vector3(signX * 0.14, liftY, 0.04).normalize(),
         new THREE.Vector3(0, 0, 1),
         blend * 0.85,
       );
+      if (clavBind && this.clavicleCap[side]) {
+        const cc = this.clavicleCap[side]!;
+        _qRel.copy(clavBind.restLocalQuat).invert().multiply(clavBind.bone.quaternion);
+        _qTarget.copy(cc.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qRel, 0.42));
+        cc.bone.quaternion.slerp(_qTarget, blend * 0.8);
+        cc.bone.updateMatrixWorld(true);
+      }
 
       // Exact 2-Bone Analytical Limb IK (Law of Cosines) so wrists reach exact chin/chest/two-hand positions
       const L1 = 0.286;
@@ -1491,39 +1810,61 @@ export class Bip01PoseRetargeter {
         }
       }
 
-      // Neutral forearm roll comes from the elbow plane; blend ~48% toward live palm across-axis for pronation
-      const neutralForeHint = new THREE.Vector3(0, 0, 1);
-      let targetForeHint = neutralForeHint;
+      // Singularity-free Forearm roll via UpperArm parallel transport + 80% live palm pronation
+      const zeroTwistForeHint = new THREE.Vector3(0, 0, 1);
+      if (upperBind) {
+        this.model.getWorldQuaternion(_qModelWorld);
+        upperBind.bone.getWorldQuaternion(_qParentWorld);
+        const upperRootQ = _qModelWorld.clone().invert().multiply(_qParentWorld);
+        zeroTwistForeHint.copy(this.foreNormalInUpperRest[side]).applyQuaternion(upperRootQ);
+      }
+      zeroTwistForeHint.addScaledVector(ikForeDir, -zeroTwistForeHint.dot(ikForeDir));
+      if (zeroTwistForeHint.lengthSq() < 1e-4) {
+        zeroTwistForeHint.set(0, 1, 0).addScaledVector(ikForeDir, -ikForeDir.y);
+      }
+      zeroTwistForeHint.normalize();
+
+      let targetForeHint = zeroTwistForeHint;
       if (activeHand) {
-        const indexMcp = new THREE.Vector3(
-          activeHand[5].x - activeHand[0].x,
-          -(activeHand[5].y - activeHand[0].y),
-          -(activeHand[5].z ?? 0),
+        const palmHint = new THREE.Vector3(
+          (activeHand[5].x - activeHand[17].x) * MP_VIDEO_ASPECT,
+          -(activeHand[5].y - activeHand[17].y),
+          -((activeHand[5].z ?? 0) - (activeHand[17].z ?? 0)) * MP_VIDEO_ASPECT,
         );
-        const pinkyMcp = new THREE.Vector3(
-          activeHand[17].x - activeHand[0].x,
-          -(activeHand[17].y - activeHand[0].y),
-          -(activeHand[17].z ?? 0),
-        );
-        const palmHint = indexMcp.sub(pinkyMcp);
-        if (palmHint.lengthSq() > 1e-6) {
+        palmHint.addScaledVector(ikForeDir, -palmHint.dot(ikForeDir));
+        if (palmHint.lengthSq() > 0.002) {
           palmHint.normalize();
-          targetForeHint = neutralForeHint.clone().lerp(palmHint, 0.48).normalize();
+          targetForeHint = zeroTwistForeHint.clone().lerp(palmHint, 0.92).normalize();
         }
       }
       this.orientLimb(`Bip01 ${side} Forearm`, ikForeDir, targetForeHint, blend);
 
+      // Soften inner elbow jacket crease when Forearm flexes tightly toward shoulder
+      const ep = this.elbowPad[side];
+      const foreBind = this.limbs[`Bip01 ${side} Forearm`];
+      if (ep && foreBind) {
+        _qRel.copy(foreBind.restLocalQuat).invert().multiply(foreBind.bone.quaternion);
+        _qTarget.copy(ep.restLocalQuat).multiply(_qDelta.set(0, 0, 0, 1).slerp(_qRel, -0.22));
+        ep.bone.quaternion.slerp(_qTarget, blend * 0.75);
+        ep.bone.updateMatrixWorld(true);
+      }
+
       if (activeHand) {
-        this.applyFingers3D(side, activeHand, blend);
+        this.applyFingers3D(side, activeHand, blend, ikForeDir);
       } else {
         for (const j of [
           this.foreTwist[side],
           this.wristRoll[side],
+          this.wristBridge[side],
+          this.thumbThenar[side],
           this.thumbMeta[side],
           this.indexMeta[side],
           this.midMeta[side],
           this.ringMeta[side],
           this.pinkyMeta[side],
+          this.indexKnuckle[side],
+          this.midKnuckle[side],
+          this.ulnarKnuckle[side],
         ]) {
           if (j) j.bone.quaternion.slerp(j.restLocalQuat, blend * 0.5);
         }
