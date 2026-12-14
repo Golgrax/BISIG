@@ -295,18 +295,16 @@ export function moveJointMP(
   return next;
 }
 
-/** Rotates hand/limb around joint pivot in avatar orientation space with matching pose Z scaling. */
-export function rotateJointEuler(
+/** Exact quaternion joint rotation in avatar space (no Euler gimbal lock, keeps wrists anchored). */
+export function rotateJointQuat(
   frame: PoseFrame,
   jointId: StudioJointId,
-  rx: number,
-  ry: number,
-  rz: number,
+  qInput: THREE.Quaternion,
 ): PoseFrame {
   const next = cloneFrame(frame);
   const pose = ensureFramePose(next);
   const { metricScale } = getPoseMetricFrame(pose);
-  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  const q = qInput.clone().normalize();
 
   const rotateHandPtAboutPivot = (pt: PoseLandmark, pivot: PoseLandmark) => {
     const v = new THREE.Vector3(
@@ -330,6 +328,18 @@ export function rotateJointEuler(
     pt.z = (pivot.z ?? 0) - v.z / 0.22;
   };
 
+  const syncHandWristXY = (side: HandSide, wrIdx: number, dWrZ = 0) => {
+    const hand = getHandArray(next, side);
+    if (!hand || hand.length < 21 || !pose[wrIdx]) return;
+    const dx = pose[wrIdx].x - hand[0].x;
+    const dy = pose[wrIdx].y - hand[0].y;
+    for (let i = 0; i < hand.length; i++) {
+      hand[i].x += dx;
+      hand[i].y += dy;
+      if (dWrZ !== 0) hand[i].z = (hand[i].z ?? 0) + dWrZ;
+    }
+  };
+
   if (jointId === 'L_WRIST' || jointId === 'R_WRIST') {
     const side: HandSide = jointId === 'L_WRIST' ? 'left' : 'right';
     const wrIdx = side === 'left' ? 15 : 16;
@@ -341,6 +351,7 @@ export function rotateJointEuler(
     for (let i = 1; i < hand.length; i++) {
       rotateHandPtAboutPivot(hand[i], pivot);
     }
+    syncHandWristXY(side, wrIdx);
     return next;
   }
 
@@ -349,19 +360,14 @@ export function rotateJointEuler(
     const elIdx = side === 'left' ? 13 : 14;
     const wrIdx = side === 'left' ? 15 : 16;
     const pivot = cloneLandmark(pose[elIdx]);
-    const oldWr = cloneLandmark(pose[wrIdx]);
     rotatePosePtAboutPivot(pose[wrIdx], pivot);
-    const dx = pose[wrIdx].x - oldWr.x;
-    const dy = pose[wrIdx].y - oldWr.y;
-    const dz = (pose[wrIdx].z ?? 0) - (oldWr.z ?? 0);
     const hand = getHandArray(next, side);
-    if (hand) {
-      for (let i = 0; i < hand.length; i++) {
-        hand[i].x += dx;
-        hand[i].y += dy;
-        hand[i].z = (hand[i].z ?? 0) + dz;
-        rotateHandPtAboutPivot(hand[i], hand[0]);
+    if (hand && hand.length >= 21) {
+      const hPivot = cloneLandmark(hand[0]);
+      for (let i = 1; i < hand.length; i++) {
+        rotateHandPtAboutPivot(hand[i], hPivot);
       }
+      syncHandWristXY(side, wrIdx);
     }
     return next;
   }
@@ -372,21 +378,15 @@ export function rotateJointEuler(
     const elIdx = side === 'left' ? 13 : 14;
     const wrIdx = side === 'left' ? 15 : 16;
     const pivot = cloneLandmark(pose[shIdx]);
-    const oldWr = cloneLandmark(pose[wrIdx]);
     rotatePosePtAboutPivot(pose[elIdx], pivot);
     rotatePosePtAboutPivot(pose[wrIdx], pivot);
-    const dx = pose[wrIdx].x - oldWr.x;
-    const dy = pose[wrIdx].y - oldWr.y;
-    const dz = (pose[wrIdx].z ?? 0) - (oldWr.z ?? 0);
     const hand = getHandArray(next, side);
-    if (hand) {
+    if (hand && hand.length >= 21) {
       const hPivot = cloneLandmark(hand[0]);
-      for (let i = 0; i < hand.length; i++) {
+      for (let i = 1; i < hand.length; i++) {
         rotateHandPtAboutPivot(hand[i], hPivot);
-        hand[i].x += dx;
-        hand[i].y += dy;
-        hand[i].z = (hand[i].z ?? 0) + dz;
       }
+      syncHandWristXY(side, wrIdx);
     }
     return next;
   }
@@ -405,6 +405,90 @@ export function rotateJointEuler(
     return next;
   }
 
+  return next;
+}
+
+/** Rotates hand/limb around joint pivot using XYZ Euler angles (wrapper around exact quaternion rotation). */
+export function rotateJointEuler(
+  frame: PoseFrame,
+  jointId: StudioJointId,
+  rx: number,
+  ry: number,
+  rz: number,
+): PoseFrame {
+  return rotateJointQuat(frame, jointId, new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ')));
+}
+
+/** Resets a single joint/limb/head back to clean neutral suit rest pose without touching other joints. */
+export function resetJointToNeutral(frame: PoseFrame, jointId: StudioJointId): PoseFrame {
+  const next = cloneFrame(frame);
+  const pose = ensureFramePose(next);
+  const neutral = createNeutralPoseFrame();
+  const nPose = neutral.pose!;
+
+  if (jointId === 'L_WRIST' || jointId === 'R_WRIST') {
+    const side: HandSide = jointId === 'L_WRIST' ? 'left' : 'right';
+    const wrIdx = side === 'left' ? 15 : 16;
+    setHandArray(next, side, buildDefaultHand(pose[wrIdx], side, 'relaxed'));
+    return next;
+  }
+  if (jointId === 'L_ELBOW' || jointId === 'R_ELBOW') {
+    const side: HandSide = jointId === 'L_ELBOW' ? 'left' : 'right';
+    const elIdx = side === 'left' ? 13 : 14;
+    const wrIdx = side === 'left' ? 15 : 16;
+    pose[elIdx] = cloneLandmark(nPose[elIdx]);
+    pose[wrIdx] = cloneLandmark(nPose[wrIdx]);
+    setHandArray(next, side, buildDefaultHand(pose[wrIdx], side, 'relaxed'));
+    return next;
+  }
+  if (jointId === 'L_SHOULDER' || jointId === 'R_SHOULDER') {
+    const side: HandSide = jointId === 'L_SHOULDER' ? 'left' : 'right';
+    const indices = side === 'left' ? [11, 13, 15] : [12, 14, 16];
+    for (const idx of indices) pose[idx] = cloneLandmark(nPose[idx]);
+    setHandArray(next, side, buildDefaultHand(pose[indices[2]], side, 'relaxed'));
+    return next;
+  }
+  if (jointId === 'HEAD') {
+    for (const idx of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) pose[idx] = cloneLandmark(nPose[idx]);
+    next.face = undefined;
+    ensureNeutralFace(next);
+    return next;
+  }
+  if (jointId === 'TORSO') {
+    for (const idx of [11, 12, 23, 24]) pose[idx] = cloneLandmark(nPose[idx]);
+    return next;
+  }
+  return next;
+}
+
+/** Copies hand shape + mirrored 3D palm orientation cleanly from `fromSide` onto the opposite hand. */
+export function mirrorHandToOpposite(frame: PoseFrame, fromSide: HandSide): PoseFrame {
+  const toSide: HandSide = fromSide === 'right' ? 'left' : 'right';
+  const next = cloneFrame(frame);
+  const pose = ensureFramePose(next);
+  const srcWrIdx = fromSide === 'left' ? 15 : 16;
+  const dstWrIdx = toSide === 'left' ? 15 : 16;
+  if (!isHandDetected(getHandArray(next, fromSide))) {
+    setHandArray(next, fromSide, buildDefaultHand(pose[srcWrIdx], fromSide, 'relaxed'));
+  }
+  const srcHand = getHandArray(next, fromSide)!;
+  const midX = pose[11] && pose[12] ? (pose[11].x + pose[12].x) * 0.5 : 0.5;
+  const mirrored = srcHand.map((lm) => ({
+    x: 2 * midX - lm.x,
+    y: lm.y,
+    z: lm.z ?? 0,
+    visibility: lm.visibility,
+  }));
+  // Re-anchor copied hand wrist XY cleanly onto target wrist
+  if (pose[dstWrIdx] && mirrored[0]) {
+    const dx = pose[dstWrIdx].x - mirrored[0].x;
+    const dy = pose[dstWrIdx].y - mirrored[0].y;
+    for (const p of mirrored) {
+      p.x += dx;
+      p.y += dy;
+    }
+  }
+  setHandArray(next, toSide, mirrored);
   return next;
 }
 
@@ -893,7 +977,7 @@ export function applyWeightedDeltaToSequence(
 export function tweenAllMarkedKeyframes(
   frames: PoseFrame[],
   markedIndices: number[],
-  easing: 'linear' | 'easeInOut' = 'easeInOut',
+  easing: TweenEasingMode = 'easeInOut',
 ): PoseFrame[] {
   const sorted = Array.from(new Set(markedIndices.filter((i) => i >= 0 && i < frames.length))).sort((a, b) => a - b);
   if (sorted.length < 2) return cloneFrames(frames);
@@ -1169,6 +1253,47 @@ export function mirrorPoseFrame(frame: PoseFrame): PoseFrame {
   return next;
 }
 
+function slerpUnitVec(a: THREE.Vector3, b: THREE.Vector3, t: number): THREE.Vector3 {
+  const ua = a.lengthSq() > 1e-8 ? a.clone().normalize() : new THREE.Vector3(0, 1, 0);
+  const ub = b.lengthSq() > 1e-8 ? b.clone().normalize() : ua.clone();
+  const d = clamp(ua.dot(ub), -1, 1);
+  if (d > 0.9995) return ua.clone().lerp(ub, t).normalize();
+  if (d < -0.9995) {
+    // Stable orthogonal spin axis for near-180° flips
+    const ortho = Math.abs(ua.x) < 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    const axis = new THREE.Vector3().crossVectors(ua, ortho).normalize();
+    return ua.clone().applyAxisAngle(axis, Math.PI * t);
+  }
+  const theta = Math.acos(d) * t;
+  const perp = ub.clone().addScaledVector(ua, -d).normalize();
+  return ua.clone().multiplyScalar(Math.cos(theta)).addScaledVector(perp, Math.sin(theta)).normalize();
+}
+
+function getPalmRotationQuat(hand: PoseLandmark[]): { q: THREE.Quaternion; palmLen: number; palmWidth: number } {
+  const w0 = hand[0];
+  const toVec = (i: number) =>
+    new THREE.Vector3(
+      (hand[i].x - w0.x) * MP_VIDEO_ASPECT,
+      -(hand[i].y - w0.y),
+      -((hand[i].z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+    );
+  const fwdRaw = toVec(9);
+  const acrossRaw = toVec(5).sub(toVec(17));
+  const palmLen = fwdRaw.length();
+  const palmWidth = acrossRaw.length();
+  const eFwd = palmLen > 1e-6 ? fwdRaw.clone().divideScalar(palmLen) : new THREE.Vector3(0, 1, 0);
+  const perpHint = acrossRaw.clone().addScaledVector(eFwd, -acrossRaw.dot(eFwd));
+  const eSide =
+    perpHint.lengthSq() > 1e-7
+      ? perpHint.normalize()
+      : Math.abs(eFwd.x) < 0.8
+        ? new THREE.Vector3(1, 0, 0).cross(eFwd).normalize()
+        : new THREE.Vector3(0, 1, 0).cross(eFwd).normalize();
+  const eCross = new THREE.Vector3().crossVectors(eFwd, eSide).normalize();
+  const m = new THREE.Matrix4().makeBasis(eFwd, eSide, eCross);
+  return { q: new THREE.Quaternion().setFromRotationMatrix(m), palmLen, palmWidth };
+}
+
 function lerpLandmarks(a: PoseLandmark[] | undefined, b: PoseLandmark[] | undefined, t: number): PoseLandmark[] | undefined {
   if (a && b && a.length === b.length) {
     return a.map((p, i) => ({
@@ -1181,21 +1306,159 @@ function lerpLandmarks(a: PoseLandmark[] | undefined, b: PoseLandmark[] | undefi
   return (a ? a : b)?.map(cloneLandmark);
 }
 
+function slerpHandLandmarks(
+  a: PoseLandmark[] | undefined,
+  b: PoseLandmark[] | undefined,
+  t: number,
+): PoseLandmark[] | undefined {
+  if (!a || a.length < 21 || !b || b.length < 21) {
+    return lerpLandmarks(a, b, t);
+  }
+  if (t <= 1e-5) return a.map(cloneLandmark);
+  if (t >= 1 - 1e-5) return b.map(cloneLandmark);
+
+  const { q: qA } = getPalmRotationQuat(a);
+  const { q: qB } = getPalmRotationQuat(b);
+  const qBAdj = qB.clone();
+  if (qA.dot(qBAdj) < 0) qBAdj.set(-qBAdj.x, -qBAdj.y, -qBAdj.z, -qBAdj.w);
+  const qMid = qA.clone().slerp(qBAdj, t);
+
+  const qAInv = qA.clone().invert();
+  const qBInv = qB.clone().invert();
+
+  const toLocalPts = (hand: PoseLandmark[], qInv: THREE.Quaternion) => {
+    const w0 = hand[0];
+    return hand.map((p) =>
+      new THREE.Vector3(
+        (p.x - w0.x) * MP_VIDEO_ASPECT,
+        -(p.y - w0.y),
+        -((p.z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+      ).applyQuaternion(qInv),
+    );
+  };
+  const locA = toLocalPts(a, qAInv);
+  const locB = toLocalPts(b, qBInv);
+  const outLoc: THREE.Vector3[] = new Array(21);
+  outLoc[0] = new THREE.Vector3(0, 0, 0);
+
+  // Spherical-arc interpolation in local palm frame preserves full MCP width & all 15 phalanx bone lengths
+  const mcpIndices = [1, 5, 9, 13, 17];
+  for (const mIdx of mcpIndices) {
+    const vA = locA[mIdx];
+    const vB = locB[mIdx];
+    const lA = vA.length();
+    const lB = vB.length();
+    const len = lA + (lB - lA) * t;
+    const dir = slerpUnitVec(vA, vB, t);
+    outLoc[mIdx] = dir.multiplyScalar(len);
+  }
+
+  for (let f = 0; f < 5; f++) {
+    const base = f * 4 + 1;
+    for (let j = 0; j < 3; j++) {
+      const i0 = base + j;
+      const i1 = i0 + 1;
+      const segA = locA[i1].clone().sub(locA[i0]);
+      const segB = locB[i1].clone().sub(locB[i0]);
+      const lA = segA.length();
+      const lB = segB.length();
+      const len = lA + (lB - lA) * t;
+      const dir = slerpUnitVec(segA, segB, t);
+      outLoc[i1] = outLoc[i0].clone().addScaledVector(dir, len);
+    }
+  }
+
+  const wMidX = a[0].x + (b[0].x - a[0].x) * t;
+  const wMidY = a[0].y + (b[0].y - a[0].y) * t;
+  const wMidZ = (a[0].z ?? 0) + ((b[0].z ?? 0) - (a[0].z ?? 0)) * t;
+
+  return outLoc.map((lv, idx) => {
+    const wv = lv.clone().applyQuaternion(qMid);
+    return {
+      x: wMidX + wv.x / MP_VIDEO_ASPECT,
+      y: wMidY - wv.y,
+      z: wMidZ - wv.z / MP_VIDEO_ASPECT,
+      visibility: a[idx]?.visibility !== undefined ? a[idx].visibility : b[idx]?.visibility,
+    };
+  });
+}
+
+function slerpPoseArmChains(
+  aPose: PoseLandmark[] | undefined,
+  bPose: PoseLandmark[] | undefined,
+  outPose: PoseLandmark[] | undefined,
+  t: number,
+) {
+  if (!aPose || !bPose || !outPose || aPose.length < 17 || bPose.length < 17 || outPose.length < 17) return;
+  const metricA = getPoseMetricFrame(aPose).metricScale;
+  const metricB = getPoseMetricFrame(bPose).metricScale;
+  const metricMid = metricA + (metricB - metricA) * t;
+
+  const toVec = (p0: PoseLandmark, p1: PoseLandmark, ms: number) =>
+    new THREE.Vector3((p1.x - p0.x) * ms, -(p1.y - p0.y) * ms, -((p1.z ?? 0) - (p0.z ?? 0)) * 0.22);
+
+  for (const [shIdx, elIdx, wrIdx] of [
+    [11, 13, 15],
+    [12, 14, 16],
+  ]) {
+    const upperA = toVec(aPose[shIdx], aPose[elIdx], metricA);
+    const upperB = toVec(bPose[shIdx], bPose[elIdx], metricB);
+    const upperLen = upperA.length() + (upperB.length() - upperA.length()) * t;
+    if (upperLen > 1e-4) {
+      const upperVec = slerpUnitVec(upperA, upperB, t).multiplyScalar(upperLen);
+      outPose[elIdx].x = outPose[shIdx].x + upperVec.x / metricMid;
+      outPose[elIdx].y = outPose[shIdx].y - upperVec.y / metricMid;
+      outPose[elIdx].z = (outPose[shIdx].z ?? 0) - upperVec.z / 0.22;
+    }
+
+    const foreA = toVec(aPose[elIdx], aPose[wrIdx], metricA);
+    const foreB = toVec(bPose[elIdx], bPose[wrIdx], metricB);
+    const foreLen = foreA.length() + (foreB.length() - foreA.length()) * t;
+    if (foreLen > 1e-4) {
+      const foreVec = slerpUnitVec(foreA, foreB, t).multiplyScalar(foreLen);
+      outPose[wrIdx].x = outPose[elIdx].x + foreVec.x / metricMid;
+      outPose[wrIdx].y = outPose[elIdx].y - foreVec.y / metricMid;
+      outPose[wrIdx].z = (outPose[elIdx].z ?? 0) - foreVec.z / 0.22;
+    }
+  }
+}
+
 export function lerpPoseFrame(a: PoseFrame, b: PoseFrame, t: number): PoseFrame {
+  if (t <= 1e-5) return cloneFrame(a);
+  if (t >= 1 - 1e-5) return cloneFrame(b);
+  const pose = lerpLandmarks(a.pose, b.pose, t);
+  slerpPoseArmChains(a.pose, b.pose, pose, t);
+  const left_hand = slerpHandLandmarks(a.left_hand, b.left_hand, t);
+  const right_hand = slerpHandLandmarks(a.right_hand, b.right_hand, t);
+  // Keep hand wrists glued to interpolated pose wrists
+  if (pose && pose.length >= 17) {
+    if (left_hand && left_hand.length >= 21 && pose[15]) {
+      const dx = pose[15].x - left_hand[0].x;
+      const dy = pose[15].y - left_hand[0].y;
+      for (const p of left_hand) { p.x += dx; p.y += dy; }
+    }
+    if (right_hand && right_hand.length >= 21 && pose[16]) {
+      const dx = pose[16].x - right_hand[0].x;
+      const dy = pose[16].y - right_hand[0].y;
+      for (const p of right_hand) { p.x += dx; p.y += dy; }
+    }
+  }
   return {
-    pose: lerpLandmarks(a.pose, b.pose, t),
-    left_hand: lerpLandmarks(a.left_hand, b.left_hand, t),
-    right_hand: lerpLandmarks(a.right_hand, b.right_hand, t),
+    pose,
+    left_hand,
+    right_hand,
     face: lerpLandmarks(a.face, b.face, t),
   };
 }
 
-/** Tweens all frames strictly between `startIdx` and `endIdx` inclusively with Linear or Smoothstep easing. */
+export type TweenEasingMode = 'linear' | 'easeInOut' | 'easeIn' | 'easeOut';
+
+/** Tweens all frames strictly between `startIdx` and `endIdx` inclusively with bone-preserving quaternion SLERP. */
 export function interpolateRange(
   frames: PoseFrame[],
   startIdx: number,
   endIdx: number,
-  easing: 'linear' | 'easeInOut' = 'easeInOut',
+  easing: TweenEasingMode = 'easeInOut',
 ): PoseFrame[] {
   const s = clamp(Math.min(startIdx, endIdx), 0, Math.max(0, frames.length - 1));
   const e = clamp(Math.max(startIdx, endIdx), 0, Math.max(0, frames.length - 1));
@@ -1209,6 +1472,10 @@ export function interpolateRange(
     let t = (i - s) / span;
     if (easing === 'easeInOut') {
       t = t * t * (3 - 2 * t);
+    } else if (easing === 'easeIn') {
+      t = t * t;
+    } else if (easing === 'easeOut') {
+      t = 1 - (1 - t) * (1 - t);
     }
     out[i] = lerpPoseFrame(from, to, t);
   }
@@ -1232,15 +1499,218 @@ export function bakeSpeedRetiming(frames: PoseFrame[], speedMultiplier: number):
   return out;
 }
 
-/** Applies gentle temporal smoothing across neighboring frames without collapsing curled hands. */
-export function smoothTimelineFrames(frames: PoseFrame[], radius = 1): PoseFrame[] {
-  if (frames.length < 3 || radius < 1) return cloneFrames(frames);
-  return frames.map((cur, idx) => {
-    const prev = frames[Math.max(0, idx - 1)];
-    const next = frames[Math.min(frames.length - 1, idx + 1)];
-    const avgPair = lerpPoseFrame(prev, next, 0.5);
-    return lerpPoseFrame(cur, avgPair, 0.42);
-  });
+/** Applies 5-tap Gaussian spherical SLERP smoothing across frames without ever collapsing palm/finger proportions. */
+export function smoothTimelineFrames(
+  frames: PoseFrame[],
+  passes = 1,
+  targetIndices?: number[],
+): PoseFrame[] {
+  if (frames.length < 3 || passes < 1) return cloneFrames(frames);
+  const targetSet = targetIndices && targetIndices.length > 0 ? new Set(targetIndices) : null;
+  let cur = cloneFrames(frames);
+  for (let p = 0; p < passes; p++) {
+    const src = cur;
+    cur = src.map((frame, idx) => {
+      if (targetSet && !targetSet.has(idx)) return frame;
+      const n = src.length - 1;
+      const fm2 = src[Math.max(0, idx - 2)];
+      const fm1 = src[Math.max(0, idx - 1)];
+      const fp1 = src[Math.min(n, idx + 1)];
+      const fp2 = src[Math.min(n, idx + 2)];
+      // Pairwise hierarchical Gaussian SLERP: weights ~ [0.10, 0.22, 0.36, 0.22, 0.10]
+      const outer = lerpPoseFrame(fm2, fp2, 0.5);
+      const inner = lerpPoseFrame(fm1, fp1, 0.5);
+      const neighborMix = lerpPoseFrame(inner, outer, 0.3125);
+      const blendAmt = idx === 0 || idx === n ? 0.14 : 0.64;
+      return lerpPoseFrame(frame, neighborMix, blendAmt);
+    });
+  }
+  return cur;
+}
+
+/** Repairs squished palm/finger bone proportions, un-flips 180° palm normal glitches, and re-anchors wrists. */
+export function healClipRotationsAndProportions(frames: PoseFrame[]): PoseFrame[] {
+  if (frames.length === 0) return [];
+  const out = cloneFrames(frames);
+
+  const percentile75 = (vals: number[], fallback: number): number => {
+    if (vals.length === 0) return fallback;
+    const sorted = vals.slice().sort((a, b) => a - b);
+    return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.72))];
+  };
+
+  for (const side of ['left', 'right'] as HandSide[]) {
+    const key = side === 'left' ? 'left_hand' : 'right_hand';
+    const palmLens: number[] = [];
+    const palmWidths: number[] = [];
+    const segLenBuckets: number[][][] = Array.from({ length: 5 }, () => [[], [], []]);
+    const mcpDistBuckets: number[][] = [[], [], [], [], []];
+
+    const infos = out.map((f) => {
+      const h = f[key];
+      if (!isHandDetected(h) || !h) return null;
+      const { q, palmLen, palmWidth } = getPalmRotationQuat(h);
+      const healthyAspect = palmLen > 0.045 && palmWidth / palmLen >= 0.42;
+      if (healthyAspect) {
+        palmLens.push(palmLen);
+        palmWidths.push(palmWidth);
+      }
+      const w0 = h[0];
+      const toVec = (idx: number) =>
+        new THREE.Vector3(
+          (h[idx].x - w0.x) * MP_VIDEO_ASPECT,
+          -(h[idx].y - w0.y),
+          -((h[idx].z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+        );
+      if (healthyAspect) {
+        const mcpIds = [1, 5, 9, 13, 17];
+        mcpIds.forEach((mId, k) => mcpDistBuckets[k].push(toVec(mId).length()));
+        for (let fIdx = 0; fIdx < 5; fIdx++) {
+          const base = fIdx * 4 + 1;
+          for (let j = 0; j < 3; j++) {
+            segLenBuckets[fIdx][j].push(toVec(base + j + 1).sub(toVec(base + j)).length());
+          }
+        }
+      }
+      return { q, palmLen, palmWidth };
+    });
+
+    // If all frames were slightly squished, fall back across all detected frames using upper percentile
+    if (palmLens.length === 0) {
+      out.forEach((f, idx) => {
+        const info = infos[idx];
+        const h = f[key];
+        if (!info || !h) return;
+        palmLens.push(info.palmLen);
+        palmWidths.push(info.palmWidth);
+        const w0 = h[0];
+        const toVec = (i: number) =>
+          new THREE.Vector3(
+            (h[i].x - w0.x) * MP_VIDEO_ASPECT,
+            -(h[i].y - w0.y),
+            -((h[i].z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+          );
+        [1, 5, 9, 13, 17].forEach((mId, k) => mcpDistBuckets[k].push(toVec(mId).length()));
+        for (let fIdx = 0; fIdx < 5; fIdx++) {
+          const base = fIdx * 4 + 1;
+          for (let j = 0; j < 3; j++) {
+            segLenBuckets[fIdx][j].push(toVec(base + j + 1).sub(toVec(base + j)).length());
+          }
+        }
+      });
+    }
+
+    if (palmLens.length === 0) continue;
+
+    const refPalmLen = Math.max(0.075, percentile75(palmLens, 0.095));
+    const refPalmWidth = Math.max(refPalmLen * 0.48, percentile75(palmWidths, 0.056));
+    const refMcpLens = mcpDistBuckets.map((arr, k) => Math.max(0.025, percentile75(arr, refPalmLen * (k === 0 ? 0.42 : 0.96))));
+    const refSegLens = segLenBuckets.map((fArr) =>
+      fArr.map((sArr, j) => Math.max(0.015, percentile75(sArr, refPalmLen * [0.34, 0.23, 0.18][j]))),
+    );
+
+    const healthyFlags = infos.map(
+      (info) => Boolean(info && info.palmWidth >= refPalmWidth * 0.52 && info.palmLen >= refPalmLen * 0.65),
+    );
+
+    // Build smooth continuous orientations replacing degenerate collapsed-palm rotations
+    const healedQuats: Array<THREE.Quaternion | null> = infos.map((info) => (info ? info.q.clone() : null));
+    for (let i = 0; i < out.length; i++) {
+      if (!infos[i] || healthyFlags[i]) continue;
+      let li = i - 1;
+      while (li >= 0 && !healthyFlags[li]) li--;
+      let ri = i + 1;
+      while (ri < out.length && !healthyFlags[ri]) ri++;
+      if (li >= 0 && ri < out.length) {
+        const tSpan = (i - li) / (ri - li);
+        const qL = healedQuats[li]!.clone();
+        const qR = healedQuats[ri]!.clone();
+        if (qL.dot(qR) < 0) qR.set(-qR.x, -qR.y, -qR.z, -qR.w);
+        healedQuats[i] = qL.slerp(qR, tSpan);
+      } else if (li >= 0) {
+        healedQuats[i] = healedQuats[li]!.clone();
+      } else if (ri < out.length) {
+        healedQuats[i] = healedQuats[ri]!.clone();
+      }
+    }
+
+    // Reconstruct any squished MCP widths or collapsed finger phalanx lengths while keeping live curl angles
+    for (let i = 0; i < out.length; i++) {
+      const h = out[i][key];
+      const origQ = infos[i]?.q;
+      const targetQ = healedQuats[i];
+      if (!h || h.length < 21 || !origQ || !targetQ) continue;
+
+      const w0 = h[0];
+      const qOrigInv = origQ.clone().invert();
+      const locPts = h.map((p) =>
+        new THREE.Vector3(
+          (p.x - w0.x) * MP_VIDEO_ASPECT,
+          -(p.y - w0.y),
+          -((p.z ?? 0) - (w0.z ?? 0)) * MP_VIDEO_ASPECT,
+        ).applyQuaternion(qOrigInv),
+      );
+
+      // Capture each finger's original local bone directions BEFORE shifting healed MCP roots
+      const origSegDirs: THREE.Vector3[][] = [];
+      const origSegLens: number[][] = [];
+      for (let f = 0; f < 5; f++) {
+        const base = f * 4 + 1;
+        const dirs: THREE.Vector3[] = [];
+        const lens: number[] = [];
+        for (let j = 0; j < 3; j++) {
+          const seg = locPts[base + j + 1].clone().sub(locPts[base + j]);
+          const sl = seg.length();
+          dirs.push(sl > 1e-5 ? seg.divideScalar(sl) : new THREE.Vector3(1, 0, 0));
+          lens.push(sl);
+        }
+        origSegDirs.push(dirs);
+        origSegLens.push(lens);
+      }
+
+      // Heal collapsed palm MCP width (hand[5]-hand[17]) smoothly up to healthy reference proportion
+      const mcpIdx = [1, 5, 9, 13, 17];
+      const curAcrossY = Math.max(1e-4, Math.abs(locPts[5].y - locPts[17].y));
+      const widthBoost = Math.min(4.0, Math.max(1, (refPalmWidth * 0.92) / curAcrossY));
+      const midMcpy = (locPts[5].y + locPts[17].y) * 0.5;
+      mcpIdx.forEach((mIdx, k) => {
+        const pt = locPts[mIdx].clone();
+        if (k !== 2) {
+          pt.y = midMcpy + (pt.y - midMcpy) * widthBoost;
+        }
+        const curLen = pt.length();
+        const dir =
+          curLen > 1e-5
+            ? pt.divideScalar(curLen)
+            : new THREE.Vector3(1, k === 1 ? 0.32 : k === 4 ? -0.32 : 0, 0).normalize();
+        const healedLen = curLen < refMcpLens[k] * 0.86 ? refMcpLens[k] * 0.96 : curLen;
+        locPts[mIdx] = dir.multiplyScalar(healedLen);
+      });
+
+      // Reattach & heal collapsed phalanx bone lengths cleanly from restored MCP roots
+      for (let f = 0; f < 5; f++) {
+        const base = f * 4 + 1;
+        for (let j = 0; j < 3; j++) {
+          const refL = refSegLens[f][j];
+          const origL = origSegLens[f][j];
+          const finalLen = origL < refL * 0.86 ? refL * 0.96 : origL;
+          locPts[base + j + 1] = locPts[base + j].clone().addScaledVector(origSegDirs[f][j], finalLen);
+        }
+      }
+
+      for (let idx = 1; idx < 21; idx++) {
+        const wv = locPts[idx].clone().applyQuaternion(targetQ);
+        h[idx] = {
+          x: w0.x + wv.x / MP_VIDEO_ASPECT,
+          y: w0.y - wv.y,
+          z: (w0.z ?? 0) - wv.z / MP_VIDEO_ASPECT,
+          visibility: h[idx].visibility,
+        };
+      }
+    }
+  }
+
+  return anchorHandsToWrists(smoothTimelineFrames(out, 1));
 }
 
 /** Ensures detected hands track their pose wrist anchor cleanly across every frame. */
@@ -1294,6 +1764,24 @@ export function applyMultiJointMove(
   return out;
 }
 
+/** Exact quaternion multi-joint rotation (mirrors Yaw & Roll symmetrically across opposite L/R sides when enabled). */
+export function applyMultiJointQuat(
+  frame: PoseFrame,
+  primary: StudioJointId,
+  joints: StudioJointId[],
+  q: THREE.Quaternion,
+  mirrorSymmetry = true,
+): PoseFrame {
+  const unique = Array.from(new Set(joints.length > 0 ? joints : [primary]));
+  const qMirrored = new THREE.Quaternion(q.x, -q.y, -q.z, q.w).normalize();
+  let out = frame;
+  for (const jId of unique) {
+    const useMirror = mirrorSymmetry && jId !== primary && isOppositeLimbPair(primary, jId);
+    out = rotateJointQuat(out, jId, useMirror ? qMirrored : q);
+  }
+  return out;
+}
+
 /** Rotates 1 or more selected joints together (mirroring Yaw & Roll across opposite sides when enabled). */
 export function applyMultiJointRotate(
   frame: PoseFrame,
@@ -1304,13 +1792,8 @@ export function applyMultiJointRotate(
   rz: number,
   mirrorSymmetry = true,
 ): PoseFrame {
-  const unique = Array.from(new Set(joints.length > 0 ? joints : [primary]));
-  let out = frame;
-  for (const jId of unique) {
-    const flip = mirrorSymmetry && jId !== primary && isOppositeLimbPair(primary, jId) ? -1 : 1;
-    out = rotateJointEuler(out, jId, rx, ry * flip, rz * flip);
-  }
-  return out;
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+  return applyMultiJointQuat(frame, primary, joints, q, mirrorSymmetry);
 }
 
 /** Stretches 1 or more selected joints / hands together uniformly. */

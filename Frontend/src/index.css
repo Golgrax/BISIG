@@ -872,6 +872,14 @@
 .studio-inspector-tabs {
   width: 100%;
   margin-bottom: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.studio-inspector-tabs button {
+  padding: 5px 4px;
+  font-size: 11px;
+  justify-content: center;
 }
 
 .studio-inspector-body {

@@ -1359,11 +1359,15 @@ export class Bip01PoseRetargeter {
     const acrossRaw = pts[5].clone().sub(pts[17]);
     if (palmRaw.lengthSq() < 1e-6 || acrossRaw.lengthSq() < 1e-6) return;
 
-    // Recover foreshortened depth Z uniformly when hand points forward toward the camera (e.g. "you")
+    // Recover foreshortened 2D Z smoothly ONLY when Z itself lacks depth (never distort 3D Studio rotations)
     const width2D = Math.hypot(acrossRaw.x, acrossRaw.y);
     const palm2D = Math.hypot(palmRaw.x, palmRaw.y);
-    if (width2D > 0.025 && palm2D < width2D * 1.12) {
-      const zBoost = clamp((width2D * 1.18) / Math.max(0.035, palm2D), 1, 2.05);
+    const palm3DLen = palmRaw.length();
+    const hasRealDepthZ = Math.abs(palmRaw.z) >= palm3DLen * 0.42;
+    if (!hasRealDepthZ && width2D > 0.025 && palm2D < width2D * 1.12) {
+      const ramp = smoothstep(width2D * 1.12, width2D * 0.62, palm2D);
+      const rawBoost = clamp((width2D * 1.16) / Math.max(0.038, palm2D), 1, 1.85);
+      const zBoost = 1 + (rawBoost - 1) * ramp;
       for (let i = 0; i < 21; i++) pts[i].z *= zBoost;
     }
 

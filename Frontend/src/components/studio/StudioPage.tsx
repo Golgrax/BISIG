@@ -20,6 +20,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   Scaling,
   Scissors,
@@ -60,8 +61,11 @@ import {
   createNeutralSequence,
   extractFaceControls,
   extractHandControls,
+  healClipRotationsAndProportions,
   interpolateRange,
+  mirrorHandToOpposite,
   mirrorPoseFrame,
+  resetJointToNeutral,
   reverseSequence,
   rollHandLocal,
   smoothTimelineFrames,
@@ -73,6 +77,7 @@ import {
   type HandSide,
   type HandTargetMode,
   type StudioJointId,
+  type TweenEasingMode,
 } from './studioMath';
 import {
   drawHolisticOverlay,
@@ -83,6 +88,25 @@ import {
 
 const LOCAL_API = '/api';
 const VM_API = '/vm-api';
+
+function resolveStudioMediaUrl(data: any, cleanWord: string, fallbackLang: 'fsl' | 'asl'): string {
+  const rawUrl = typeof data?.url === 'string' ? data.url : '';
+  const remoteUrl = typeof data?.remote_url === 'string' ? data.remote_url : '';
+  if (rawUrl) {
+    try {
+      const u = new URL(rawUrl, window.location.origin);
+      if (u.pathname.startsWith('/videos/') || u.pathname.startsWith('/skeleton_videos/')) {
+        return `${VM_API}${u.pathname}${u.search}`;
+      }
+      return rawUrl;
+    } catch {
+      if (rawUrl.startsWith('/videos/')) return `${VM_API}${rawUrl}`;
+      return rawUrl;
+    }
+  }
+  if (remoteUrl.startsWith('http')) return remoteUrl;
+  return `${VM_API}/videos/${fallbackLang}/${encodeURIComponent(cleanWord)}.mp4`;
+}
 
 export interface StudioPageProps {
   user: any;
@@ -153,7 +177,7 @@ type TimelineAction =
       label: string;
     }
   | { type: 'SET_FRAME_IDX'; idx: number }
-  | { type: 'STEP_FRAME_PLAY'; loop: boolean; onStopPlay: () => void }
+  | { type: 'STEP_FRAME_PLAY'; loop: boolean; minIdx?: number; maxIdx?: number; onStopPlay: () => void }
   | { type: 'TOGGLE_KEYFRAME'; idx: number }
   | { type: 'TOGGLE_KEYFRAMES_BATCH'; indices: number[] }
   | { type: 'UNDO' }
@@ -192,7 +216,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
         ...state,
         keyframes: nextKf,
         past: [
-          ...state.past.slice(-49),
+          ...state.past,
           {
             frames: action.baselineFrames,
             frameIdx: action.baselineIdx,
@@ -216,7 +240,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
         frameIdx: nextIdx,
         keyframes: nextKf,
         past: [
-          ...state.past.slice(-49),
+          ...state.past,
           {
             frames: cloneFrames(state.frames),
             frameIdx: state.frameIdx,
@@ -234,11 +258,15 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
       };
     }
     case 'STEP_FRAME_PLAY': {
+      const minI = clampIdx(action.minIdx ?? 0, state.frames.length);
+      const maxI = clampIdx(action.maxIdx ?? state.frames.length - 1, state.frames.length);
+      const lo = Math.min(minI, maxI);
+      const hi = Math.max(minI, maxI);
       const next = state.frameIdx + 1;
-      if (next >= state.frames.length) {
-        if (action.loop) return { ...state, frameIdx: 0 };
+      if (next > hi || state.frameIdx < lo) {
+        if (action.loop) return { ...state, frameIdx: lo };
         action.onStopPlay();
-        return { ...state, frameIdx: Math.max(0, state.frames.length - 1) };
+        return { ...state, frameIdx: hi };
       }
       return { ...state, frameIdx: next };
     }
@@ -281,7 +309,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
         frameIdx: clampIdx(prevEntry.frameIdx, prevEntry.frames.length),
         keyframes: [...prevEntry.keyframes],
         past: state.past.slice(0, -1),
-        future: [currentSnapshot, ...state.future.slice(0, 49)],
+        future: [currentSnapshot, ...state.future],
       };
     }
     case 'REDO': {
@@ -297,7 +325,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
         frames: cloneFrames(nextEntry.frames),
         frameIdx: clampIdx(nextEntry.frameIdx, nextEntry.frames.length),
         keyframes: [...nextEntry.keyframes],
-        past: [...state.past.slice(-49), currentSnapshot],
+        past: [...state.past, currentSnapshot],
         future: state.future.slice(1),
       };
     }
@@ -375,14 +403,17 @@ const StudioPage: React.FC<StudioPageProps> = ({
   // Transport & playback controls
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [loopPlay, setLoopPlay] = useState<boolean>(true);
+  const [loopRangeOnly, setLoopRangeOnly] = useState<boolean>(false);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const [bakeSpeed, setBakeSpeed] = useState<number>(1.0);
+  const [tweenEasing, setTweenEasing] = useState<TweenEasingMode>('easeInOut');
   const baseFps = 24;
 
   // Viewport & gizmo tools
   const [viewMode, setViewMode] = useState<'3d' | 'split' | '2d'>('3d');
   const [gizmoTool, setGizmoTool] = useState<GizmoTool>('translate');
   const [gizmoSpace, setGizmoSpace] = useState<'world' | 'local'>('world');
+  const [snapEnabled, setSnapEnabled] = useState<boolean>(false);
   const [selectedJoints, setSelectedJoints] = useState<StudioJointId[]>(['R_WRIST']);
   const [multiSelectJoints, setMultiSelectJoints] = useState<boolean>(false);
   const [mirrorSymmetry, setMirrorSymmetry] = useState<boolean>(true);
@@ -394,6 +425,8 @@ const StudioPage: React.FC<StudioPageProps> = ({
   const [inspectorTab, setInspectorTab] = useState<'hand' | 'transform' | 'face' | 'clip'>('hand');
   const [handTarget, setHandTarget] = useState<HandTargetMode>('right');
   const [refreshFromVideo, setRefreshFromVideo] = useState<boolean>(false);
+  const [lookupMode, setLookupMode] = useState<'mixed' | 'pure'>('mixed');
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
 
   const primaryJoint: StudioJointId | null = selectedJoints[0] ?? null;
   const targetHandSides: HandSide[] = useMemo(
@@ -551,7 +584,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
 
   // Load skeleton for a word or multi-word phrase from VM2
   const loadWordSkeleton = useCallback(
-    async (targetWord: string, targetLang: 'fsl' | 'asl' = lang, forceRefresh = refreshFromVideo) => {
+    async (
+      targetWord: string,
+      targetLang: 'fsl' | 'asl' = lang,
+      forceRefresh = refreshFromVideo,
+      modeOverride: 'mixed' | 'pure' = lookupMode,
+    ) => {
       const clean = targetWord.trim().toLowerCase();
       if (!clean) {
         toast.info('Type a word or pick a preset chip first.');
@@ -563,11 +601,12 @@ const StudioPage: React.FC<StudioPageProps> = ({
       setActiveReviewEdit(null);
       try {
         const refreshParam = forceRefresh ? '&refresh=1' : '';
-        const res = await fetch(`${VM_API}/skeleton/${targetLang}/${encodeURIComponent(clean)}?mode=mixed${refreshParam}`);
+        const res = await fetch(`${VM_API}/skeleton/${targetLang}/${encodeURIComponent(clean)}?mode=${modeOverride}${refreshParam}`);
         const data = await res.json().catch(() => null);
         if (res.ok && Array.isArray(data?.frames) && data.frames.length > 0) {
+          const loadedLang: 'fsl' | 'asl' = data.lang === 'asl' ? 'asl' : 'fsl';
           setWord(data.word || clean);
-          setLang(data.lang === 'asl' ? 'asl' : targetLang);
+          setLang(loadedLang);
           dispatch({
             type: 'LOAD_CLIP',
             frames: data.frames,
@@ -580,11 +619,11 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setFrameAnchorIdx(0);
           setEditScope((prev) => (prev === 'selected' ? 'single' : prev));
           setSourceType('manual');
-          setRefVideoUrl(data.url || data.remote_url || `/videos/${encodeURIComponent(clean)}.mp4`);
+          setRefVideoUrl(resolveStudioMediaUrl(data, clean, loadedLang));
           const note = data.source === 'phrase_combined' ? ' • full phrase' : data.source === 'video_reextracted' ? ' • refreshed MP4' : '';
-          toast.success(`Loaded "${data.word || clean}" (${data.frames.length} frames${note})`);
+          toast.success(`Loaded ${loadedLang.toUpperCase()} "${data.word || clean}" (${data.frames.length} frames${note})`);
         } else {
-          toast.info(`No skeleton yet for "${clean}". Ready on neutral rig so you can author or record it.`);
+          toast.info(`No ${modeOverride === 'pure' ? targetLang.toUpperCase() + ' ' : ''}skeleton yet for "${clean}". Ready on neutral rig so you can author or record it.`);
           const fresh = createNeutralSequence(28);
           setWord(clean);
           dispatch({
@@ -598,7 +637,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
           setSelectedFrames([0]);
           setFrameAnchorIdx(0);
           setSourceType('blank');
-          setRefVideoUrl(`/videos/${encodeURIComponent(clean)}.mp4`);
+          setRefVideoUrl(`${VM_API}/videos/${targetLang}/${encodeURIComponent(clean)}.mp4`);
         }
       } catch {
         toast.error('Could not reach sign API. Initialized clean neutral rig.');
@@ -606,7 +645,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
         setLoadingWord(false);
       }
     },
-    [lang, refreshFromVideo, toast],
+    [lang, lookupMode, refreshFromVideo, toast],
   );
 
   // Load volunteer submission for Admin Review
@@ -697,11 +736,13 @@ const StudioPage: React.FC<StudioPageProps> = ({
       dispatch({
         type: 'STEP_FRAME_PLAY',
         loop: loopPlay,
+        minIdx: loopRangeOnly ? tweenAnchorA : undefined,
+        maxIdx: loopRangeOnly ? tweenAnchorB : undefined,
         onStopPlay: () => setIsPlaying(false),
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, frames.length, playbackSpeed, loopPlay]);
+  }, [isPlaying, frames.length, playbackSpeed, loopPlay, loopRangeOnly, tweenAnchorA, tweenAnchorB]);
 
   // Blender-like Keyboard Shortcuts
   useEffect(() => {
@@ -1011,7 +1052,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
     if (targetSet.size > 1) toast.info(`Deleted ${targetSet.size} selected frames.`);
   };
 
-  const handleTweenRange = (easing: 'linear' | 'easeInOut') => {
+  const handleTweenRange = (easing: TweenEasingMode = tweenEasing) => {
     const a = Math.min(tweenAnchorA, tweenAnchorB);
     const b = Math.max(tweenAnchorA, tweenAnchorB);
     if (b - a < 2) {
@@ -1023,7 +1064,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
       nextFrames: interpolateRange(frames, a, b, easing),
       label: `Tween ${a + 1}→${b + 1}`,
     });
-    toast.success(`Interpolated frames ${a + 1} → ${b + 1}`);
+    toast.success(`Interpolated frames ${a + 1} → ${b + 1} (${easing})`);
   };
 
   const handleTweenAllKeyframes = () => {
@@ -1033,10 +1074,10 @@ const StudioPage: React.FC<StudioPageProps> = ({
     }
     dispatch({
       type: 'APPLY_MUTATION',
-      nextFrames: tweenAllMarkedKeyframes(frames, keyframes, 'easeInOut'),
+      nextFrames: tweenAllMarkedKeyframes(frames, keyframes, tweenEasing),
       label: 'Tween all keyframes',
     });
-    toast.success('Blended transitions between all marked keyframes.');
+    toast.success(`Blended transitions between all marked keyframes (${tweenEasing}).`);
   };
 
   const handleTrimToAnchors = () => {
@@ -1191,6 +1232,49 @@ const StudioPage: React.FC<StudioPageProps> = ({
     a.download = `${word.trim().toLowerCase() || 'custom_sign'}_${lang}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const rawFrames: PoseFrame[] = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.frames)
+          ? parsed.frames
+          : [];
+      if (rawFrames.length === 0) {
+        toast.error('JSON file does not contain any valid pose frames.');
+        return;
+      }
+      strokeRef.current = null;
+      const baseMatch = file.name.replace(/\.json$/i, '').match(/^(.+?)_(fsl|asl)$/i);
+      if (baseMatch) {
+        setWord(baseMatch[1].replace(/_/g, ' '));
+        setLang(baseMatch[2].toLowerCase() === 'asl' ? 'asl' : 'fsl');
+      } else if (typeof parsed?.word === 'string' && parsed.word.trim()) {
+        setWord(parsed.word.trim());
+        if (parsed.lang === 'asl' || parsed.lang === 'fsl') setLang(parsed.lang);
+      }
+      dispatch({
+        type: 'APPLY_MUTATION',
+        nextFrames: rawFrames,
+        nextIdx: 0,
+        nextKeyframes: [0, rawFrames.length - 1],
+        label: `Import ${file.name}`,
+      });
+      setTweenAnchorA(0);
+      setTweenAnchorB(rawFrames.length - 1);
+      setSelectedFrames([0]);
+      setFrameAnchorIdx(0);
+      setSourceType('manual');
+      toast.success(`Imported ${rawFrames.length} frames from ${file.name}`);
+    } catch {
+      toast.error('Failed to parse JSON clip file.');
+    }
   };
 
   // Video file upload -> browser MediaPipe Holistic extractor
@@ -1410,6 +1494,16 @@ const StudioPage: React.FC<StudioPageProps> = ({
             <button type="button" className="btn btn-outline btn-sm" onClick={openWebcamModal}>
               <Camera size={14} aria-hidden="true" /> Record Webcam
             </button>
+            <input
+              ref={jsonInputRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={handleImportJsonFile}
+            />
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => jsonInputRef.current?.click()}>
+              <Upload size={14} aria-hidden="true" /> Import JSON
+            </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleExportJson}>
               <Download size={14} aria-hidden="true" /> Export JSON
             </button>
@@ -1425,16 +1519,30 @@ const StudioPage: React.FC<StudioPageProps> = ({
               loadWordSkeleton(word, lang);
             }}
           >
-            <select
-              className="bsg-select"
-              aria-label="Sign language dataset"
-              value={lang}
-              onChange={(e) => setLang(e.target.value as 'fsl' | 'asl')}
-              style={{ width: 88 }}
-            >
-              <option value="fsl">FSL</option>
-              <option value="asl">ASL</option>
-            </select>
+            <div className="bsg-seg" role="group" aria-label="Sign language dataset">
+              <button
+                type="button"
+                aria-pressed={lang === 'fsl'}
+                title="Filipino Sign Language dataset"
+                onClick={() => {
+                  setLang('fsl');
+                  if (word.trim()) loadWordSkeleton(word, 'fsl', refreshFromVideo, lookupMode);
+                }}
+              >
+                FSL
+              </button>
+              <button
+                type="button"
+                aria-pressed={lang === 'asl'}
+                title="American Sign Language dataset"
+                onClick={() => {
+                  setLang('asl');
+                  if (word.trim()) loadWordSkeleton(word, 'asl', refreshFromVideo, lookupMode);
+                }}
+              >
+                ASL
+              </button>
+            </div>
             <input
               type="text"
               className="input"
@@ -1442,11 +1550,23 @@ const StudioPage: React.FC<StudioPageProps> = ({
               placeholder="Enter sign word to load or create…"
               value={word}
               onChange={(e) => setWord(e.target.value)}
-              style={{ minWidth: 210, maxWidth: 245 }}
+              style={{ minWidth: 200, maxWidth: 240 }}
             />
             <button type="submit" className="btn btn-outline btn-sm" disabled={loadingWord}>
               <RefreshCw size={13} className={loadingWord ? 'bsg-spin' : ''} aria-hidden="true" />
-              Load Sign
+              Load {lang.toUpperCase()} Sign
+            </button>
+            <button
+              type="button"
+              className={`studio-mini-pill${lookupMode === 'pure' ? ' is-on' : ''}`}
+              title={
+                lookupMode === 'pure'
+                  ? `Pure ${lang.toUpperCase()} only (no fallback to ${lang === 'fsl' ? 'ASL' : 'FSL'})`
+                  : 'Mixed mode (falls back across ASL/FSL if missing in chosen language)'
+              }
+              onClick={() => setLookupMode((m) => (m === 'mixed' ? 'pure' : 'mixed'))}
+            >
+              {lookupMode === 'pure' ? `Strict ${lang.toUpperCase()}` : 'Mixed L/A'}
             </button>
             <button
               type="button"
@@ -1623,11 +1743,20 @@ const StudioPage: React.FC<StudioPageProps> = ({
           <button
             type="button"
             className="studio-tool-btn"
-            title="Toggle Gizmo Axis Space (World vs Local)"
+            title="Toggle Gizmo Axis Space (World vs Local Bone Axes)"
             onClick={() => setGizmoSpace((s) => (s === 'world' ? 'local' : 'world'))}
           >
             <FlipHorizontal2 size={14} aria-hidden="true" />
             <span>{gizmoSpace === 'world' ? 'World' : 'Local'}</span>
+          </button>
+          <button
+            type="button"
+            className={`studio-tool-btn${snapEnabled ? ' is-active' : ''}`}
+            title="Snap Rotation (15° steps) and Move (2cm)"
+            onClick={() => setSnapEnabled((v) => !v)}
+          >
+            <RotateCw size={14} aria-hidden="true" />
+            <span>Snap 15°</span>
           </button>
 
           <div className="studio-tool-sep" />
@@ -1818,6 +1947,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 selectedJoints={selectedJoints}
                 gizmoTool={gizmoTool}
                 gizmoSpace={gizmoSpace}
+                snapEnabled={snapEnabled}
                 mirrorSymmetry={mirrorSymmetry}
                 showRig={showRig}
                 autoElbowIk={autoElbowIk}
@@ -1957,6 +2087,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
                         {p.label}
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className="bsg-chip"
+                      title={`Mirror ${inspectHandSide} hand shape & orientation onto the opposite hand`}
+                      onClick={() => applyScopedUpdater(`Mirror ${inspectHandSide} → opposite`, (f) => mirrorHandToOpposite(f, inspectHandSide))}
+                    >
+                      Mirror {inspectHandSide === 'right' ? 'R→L' : 'L→R'}
+                    </button>
                   </div>
                 </div>
 
@@ -2305,13 +2443,29 @@ const StudioPage: React.FC<StudioPageProps> = ({
                       onChange={(e) => setFeatherRadius(Number(e.target.value))}
                     />
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => applyScopedUpdater('Mirror L ↔ R', (f) => mirrorPoseFrame(f))}
-                  >
-                    <FlipHorizontal2 size={14} aria-hidden="true" /> Mirror Left ↔ Right
-                  </button>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => applyScopedUpdater('Mirror L ↔ R', (f) => mirrorPoseFrame(f))}
+                    >
+                      <FlipHorizontal2 size={14} aria-hidden="true" /> Mirror L ↔ R
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={!primaryJoint}
+                      onClick={() =>
+                        applyScopedUpdater(`Reset ${selectedJointsLabel}`, (f) => {
+                          let out = f;
+                          for (const j of selectedJoints) out = resetJointToNeutral(out, j);
+                          return out;
+                        })
+                      }
+                    >
+                      <RotateCcw size={14} aria-hidden="true" /> Reset Joint
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -2455,6 +2609,23 @@ const StudioPage: React.FC<StudioPageProps> = ({
 
                 <div style={{ display: 'grid', gap: 5 }}>
                   <span className="bsg-label">Whole-Clip &amp; Keyframe Tools</span>
+                  <div className="studio-slider-row">
+                    <div className="studio-slider-head">
+                      <span>Tween Curve Easing</span>
+                      <select
+                        className="bsg-select"
+                        aria-label="Tween easing curve"
+                        value={tweenEasing}
+                        onChange={(e) => setTweenEasing(e.target.value as TweenEasingMode)}
+                        style={{ width: 120, padding: '2px 6px', fontSize: 11 }}
+                      >
+                        <option value="easeInOut">Smooth (Ease)</option>
+                        <option value="linear">Linear</option>
+                        <option value="easeIn">Ease In</option>
+                        <option value="easeOut">Ease Out</option>
+                      </select>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     className="btn btn-outline btn-sm"
@@ -2476,11 +2647,39 @@ const StudioPage: React.FC<StudioPageProps> = ({
                     type="button"
                     className="btn btn-outline btn-sm"
                     onClick={() => {
-                      dispatch({ type: 'APPLY_MUTATION', nextFrames: smoothTimelineFrames(frames, 1), label: 'Smooth jitter' });
-                      toast.success('Smoothed jitter across timeline.');
+                      const next = healClipRotationsAndProportions(frames);
+                      dispatch({ type: 'APPLY_MUTATION', nextFrames: next, label: 'Heal rotations & proportions' });
+                      toast.success('Repaired collapsed hand proportions, wrist anchors, and palm rotations.');
                     }}
                   >
-                    <Activity size={13} aria-hidden="true" /> Smooth Jitter Pass
+                    <Sparkles size={13} aria-hidden="true" /> Heal Rotations &amp; Proportions
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      const targetIdxs =
+                        editScope === 'selected' && validSelectedFrames.length >= 2
+                          ? validSelectedFrames
+                          : editScope === 'range'
+                            ? Array.from(
+                                { length: Math.abs(tweenAnchorB - tweenAnchorA) + 1 },
+                                (_, k) => Math.min(tweenAnchorA, tweenAnchorB) + k,
+                              )
+                            : undefined;
+                      dispatch({
+                        type: 'APPLY_MUTATION',
+                        nextFrames: smoothTimelineFrames(frames, 1, targetIdxs),
+                        label: targetIdxs ? `Smooth jitter (${targetIdxs.length}f)` : 'Smooth jitter (SLERP)',
+                      });
+                      toast.success(
+                        targetIdxs
+                          ? `Smoothed ${targetIdxs.length} selected frames with bone-safe SLERP.`
+                          : 'Applied bone-safe quaternion SLERP jitter pass across clip.',
+                      );
+                    }}
+                  >
+                    <Activity size={13} aria-hidden="true" /> Smooth Jitter Pass (SLERP)
                   </button>
                   <button
                     type="button"
@@ -2546,6 +2745,14 @@ const StudioPage: React.FC<StudioPageProps> = ({
               onClick={() => setLoopPlay((l) => !l)}
             >
               Loop
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${loopRangeOnly ? 'btn-primary' : 'btn-ghost'}`}
+              title={`Loop playback strictly inside Anchors A–B (${Math.min(tweenAnchorA, tweenAnchorB) + 1}–${Math.max(tweenAnchorA, tweenAnchorB) + 1})`}
+              onClick={() => setLoopRangeOnly((v) => !v)}
+            >
+              A–B Loop
             </button>
             <select
               className="bsg-select"
@@ -2656,7 +2863,7 @@ const StudioPage: React.FC<StudioPageProps> = ({
                 Sel → A–B
               </button>
             )}
-            <button type="button" className="btn btn-outline btn-sm" onClick={() => handleTweenRange('easeInOut')}>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => handleTweenRange(tweenEasing)}>
               <ArrowLeftRight size={13} aria-hidden="true" /> Tween A→B
             </button>
             <button type="button" className="btn btn-outline btn-sm" onClick={handleTrimToAnchors}>

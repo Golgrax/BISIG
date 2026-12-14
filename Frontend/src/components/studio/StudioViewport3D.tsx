@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
@@ -8,7 +8,7 @@ import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Bip01PoseRetargeter, type PoseFrame } from '../artwork/poseRetargeter';
 import {
   applyMultiJointMove,
-  applyMultiJointRotate,
+  applyMultiJointQuat,
   applyMultiJointStretch,
   avatarToMpDelta,
   cloneFrame,
@@ -23,6 +23,7 @@ export interface StudioViewport3DProps {
   selectedJoints: StudioJointId[];
   gizmoTool: GizmoTool;
   gizmoSpace?: 'world' | 'local';
+  snapEnabled?: boolean;
   mirrorSymmetry?: boolean;
   showRig: boolean;
   autoElbowIk: boolean;
@@ -59,6 +60,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   selectedJoints,
   gizmoTool,
   gizmoSpace = 'world',
+  snapEnabled = false,
   mirrorSymmetry = true,
   showRig,
   autoElbowIk,
@@ -68,6 +70,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   onEndStroke,
 }) => {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [dragHudText, setDragHudText] = useState<string>('');
 
   const frameRef = useRef(frame);
   const isPlayingRef = useRef(isPlaying);
@@ -75,6 +78,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   const primaryJointRef = useRef<StudioJointId | null>(selectedJoints[selectedJoints.length - 1] ?? null);
   const gizmoToolRef = useRef(gizmoTool);
   const gizmoSpaceRef = useRef(gizmoSpace);
+  const snapRef = useRef(snapEnabled);
   const mirrorSymRef = useRef(mirrorSymmetry);
   const showRigRef = useRef(showRig);
   const autoIkRef = useRef(autoElbowIk);
@@ -91,6 +95,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   primaryJointRef.current = selectedJoints[selectedJoints.length - 1] ?? null;
   gizmoToolRef.current = gizmoTool;
   gizmoSpaceRef.current = gizmoSpace;
+  snapRef.current = snapEnabled;
   mirrorSymRef.current = mirrorSymmetry;
   showRigRef.current = showRig;
   autoIkRef.current = autoElbowIk;
@@ -109,10 +114,10 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
     syncGizmoSelection?: () => void;
   }>({});
 
-  // Sync gizmo attachment / mode / space whenever tool, space, or selection updates
+  // Sync gizmo attachment / mode / space / snap whenever tool, space, snap, or selection updates
   useEffect(() => {
     sceneRefs.current.syncGizmoSelection?.();
-  }, [selectedJoints, gizmoTool, gizmoSpace, isPlaying]);
+  }, [selectedJoints, gizmoTool, gizmoSpace, snapEnabled, isPlaying]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -229,21 +234,37 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
 
     let isDraggingGizmo = false;
     let hoveredJoint: StudioJointId | null = null;
+    const dragStartPos = new THREE.Vector3();
+    const dragStartQuat = new THREE.Quaternion();
     const dragPrevPos = new THREE.Vector3();
     const dragPrevQuat = new THREE.Quaternion();
     const dragPrevScale = new THREE.Vector3(1, 1, 1);
     const workingPos = new THREE.Vector3();
+    const workingQuat = new THREE.Quaternion();
     const shRefPos = new THREE.Vector3();
+
+    const syncHandleOrient = (jId: StudioJointId, handle: THREE.Mesh) => {
+      if (gizmoSpaceRef.current === 'local' && boneObjects[jId]) {
+        boneObjects[jId]!.getWorldQuaternion(handle.quaternion);
+      } else {
+        handle.quaternion.identity();
+      }
+    };
 
     const syncGizmoSelection = () => {
       const sel = primaryJointRef.current;
       const tool = gizmoToolRef.current;
       const space = gizmoSpaceRef.current;
+      const snap = snapRef.current;
       const playing = isPlayingRef.current;
       const canGizmo = Boolean(sel && tool !== 'select' && !playing && modelRoot);
+      tCtrl.setRotationSnap(snap ? THREE.MathUtils.degToRad(15) : null);
+      tCtrl.setTranslationSnap(snap ? 0.02 : null);
+      tCtrl.setScaleSnap(snap ? 0.05 : null);
       if (canGizmo && sel) {
         const proxy = jointHandles[sel];
         if (proxy) {
+          syncHandleOrient(sel, proxy);
           tCtrl.setSpace(space);
           tCtrl.setMode(tool as 'translate' | 'rotate' | 'scale');
           tCtrl.attach(proxy);
@@ -269,20 +290,24 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           proxy.position.copy(workingPos);
         }
         proxy.scale.set(1, 1, 1);
-        proxy.quaternion.identity();
+        syncHandleOrient(sel, proxy);
+        dragStartPos.copy(proxy.position);
+        dragStartQuat.copy(proxy.quaternion);
         dragPrevPos.copy(proxy.position);
         dragPrevQuat.copy(proxy.quaternion);
         dragPrevScale.copy(proxy.scale);
+        setDragHudText('');
         callbacksRef.current.onBeginStroke?.();
       } else if (!dragging) {
         if (sel && jointHandles[sel]) {
           jointHandles[sel].scale.set(1, 1, 1);
-          jointHandles[sel].quaternion.identity();
+          syncHandleOrient(sel, jointHandles[sel]);
           if (boneObjects[sel]) {
             boneObjects[sel]!.getWorldPosition(workingPos);
             jointHandles[sel].position.copy(workingPos);
           }
         }
+        setDragHudText('');
         callbacksRef.current.onEndStroke?.();
       }
     });
@@ -332,25 +357,28 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
           modelRoot?.updateMatrixWorld(true);
+          const totalMoved = proxy.position.clone().sub(dragStartPos);
+          setDragHudText(`Move Δ (${totalMoved.x.toFixed(2)}, ${totalMoved.y.toFixed(2)}, ${totalMoved.z.toFixed(2)})m`);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       } else if (tool === 'rotate') {
-        const qDelta = dragPrevQuat.clone().invert().multiply(proxy.quaternion);
-        const euler = new THREE.Euler().setFromQuaternion(qDelta, 'XYZ');
-        if (Math.abs(euler.x) + Math.abs(euler.y) + Math.abs(euler.z) > 1e-5) {
-          const nextFrame = applyMultiJointRotate(
+        // Exact left-multiplied world quaternion delta avoids Euler gimbal lock and axis skew
+        const qWorldDelta = proxy.quaternion.clone().multiply(dragPrevQuat.clone().invert()).normalize();
+        if (2 * Math.acos(Math.min(1, Math.abs(qWorldDelta.w))) > 1e-4) {
+          const nextFrame = applyMultiJointQuat(
             curFrame,
             sel,
             allSel,
-            euler.x,
-            euler.y,
-            euler.z,
+            qWorldDelta,
             mirrorSymRef.current,
           );
           dragPrevQuat.copy(proxy.quaternion);
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
           modelRoot?.updateMatrixWorld(true);
+          const qTotal = proxy.quaternion.clone().multiply(dragStartQuat.clone().invert());
+          const degTotal = Math.round((2 * Math.acos(Math.min(1, Math.abs(qTotal.w))) * 180) / Math.PI);
+          setDragHudText(`Rotate ${degTotal}° (${gizmoSpaceRef.current}${snapRef.current ? ' · 15° snap' : ''})`);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       } else if (tool === 'scale') {
@@ -363,6 +391,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
           frameRef.current = nextFrame;
           retargeter.applyFrame(nextFrame, 1);
           modelRoot?.updateMatrixWorld(true);
+          setDragHudText(`Scale ${avgNow.toFixed(2)}x`);
           callbacksRef.current.onLiveFrameChange(nextFrame);
         }
       }
@@ -521,7 +550,12 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
             bone.getWorldPosition(workingPos);
             handle.position.copy(workingPos);
             if (!isDraggingGizmo) {
-              handle.quaternion.identity();
+              if (gizmoSpaceRef.current === 'local') {
+                bone.getWorldQuaternion(workingQuat);
+                handle.quaternion.copy(workingQuat);
+              } else {
+                handle.quaternion.identity();
+              }
               handle.scale.set(1, 1, 1);
             }
           }
@@ -590,7 +624,7 @@ const StudioViewport3D: React.FC<StudioViewport3DProps> = ({
   return (
     <div ref={hostRef} className="studio-viewport-3d">
       <div className="studio-viewport-hud-tl">
-        <span>Drag axes to move, rotate, or stretch · Click joint spheres to select</span>
+        <span>{dragHudText || 'Drag axes to move, rotate, or stretch · Click joint spheres to select'}</span>
       </div>
       <div className="studio-viewport-hud-bl" aria-label="Camera presets">
         <button
