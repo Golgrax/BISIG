@@ -307,11 +307,22 @@ async def websocket_match(websocket: WebSocket):
             if msg_type == "config":
                 preferred_lang = data.get("lang", preferred_lang)
                 threshold = data.get("threshold", threshold)
-                new_url = (data.get("colab_url") or data.get("colabUrl") or "").strip()
-                if new_url and (not matcher or matcher.colab_url != new_url.rstrip("/")):
+                new_url = (data.get("colab_url") or data.get("colabUrl") or "").strip().rstrip("/")
+                if new_url and new_url.startswith(("http://", "https://")) and (not matcher or matcher.colab_url != new_url):
+                    old_matcher = matcher
                     matcher = vision_service.QwenVisionMatcher(new_url)
                     vision_service.save_persisted_vision_url(new_url)
-                await websocket.send_json({"type": "config_ack", "use_llm": True})
+                    if old_matcher:
+                        try:
+                            await old_matcher.client.aclose()
+                        except Exception:
+                            pass
+                await websocket.send_json({
+                    "type": "config_ack",
+                    "use_llm": True,
+                    "vision_configured": bool(matcher and matcher.colab_url),
+                    "colab_url": matcher.colab_url if matcher and matcher.colab_url else "",
+                })
 
             elif msg_type == "reset":
                 frame_buffer.clear()

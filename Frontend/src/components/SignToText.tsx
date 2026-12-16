@@ -54,7 +54,21 @@ export default function SignToText({
     { word: string; time: string; confidence: number; method?: string }[]
   >([]);
   const [handsVisible, setHandsVisible] = useState<boolean>(true);
-  const [colabUrl, setColabUrl] = useState<string>("");
+  const [colabUrl, setColabUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem("bisig_colab_url") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [appliedColabUrl, setAppliedColabUrl] = useState<string>(() => {
+    try {
+      return localStorage.getItem("bisig_colab_url") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [visionConfigured, setVisionConfigured] = useState<boolean>(false);
   const [useLlm, setUseLlm] = useState<boolean>(false);
   const [liveTrace, setLiveTrace] = useState<{ candidate: string | null; distance: number; threshold: number } | null>(
     null,
@@ -340,7 +354,7 @@ export default function SignToText({
 
       ws.onopen = () => {
         setWsStatus("connected");
-        ws.send(JSON.stringify({ type: "config", lang, threshold, colabUrl, useLlm }));
+        ws.send(JSON.stringify({ type: "config", lang, threshold, colabUrl: appliedColabUrl, useLlm }));
       };
 
       ws.onmessage = (event) => {
@@ -348,6 +362,13 @@ export default function SignToText({
         if (data.type === "config_ack") {
           if (data.use_llm !== undefined) {
             setUseLlm(data.use_llm);
+          }
+          if (data.vision_configured !== undefined) {
+            setVisionConfigured(Boolean(data.vision_configured));
+          }
+          if (typeof data.colab_url === "string" && data.colab_url && !appliedColabUrl) {
+            setColabUrl((prev) => prev || data.colab_url);
+            setAppliedColabUrl((prev) => prev || data.colab_url);
           }
         } else if (data.type === "trace") {
           setLiveTrace({
@@ -397,9 +418,30 @@ export default function SignToText({
 
   useEffect(() => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "config", lang, threshold, colabUrl, useLlm }));
+      wsRef.current.send(JSON.stringify({ type: "config", lang, threshold, colabUrl: appliedColabUrl, useLlm }));
     }
-  }, [lang, threshold, colabUrl, useLlm]);
+  }, [lang, threshold, appliedColabUrl, useLlm]);
+
+  const applyColabUrl = () => {
+    const clean = colabUrl.trim().replace(/\/+$/, "");
+    if (!clean) {
+      setAppliedColabUrl("");
+      try {
+        localStorage.removeItem("bisig_colab_url");
+      } catch {}
+      return;
+    }
+    if (!/^https?:\/\/.+/.test(clean)) {
+      toast.error("Enter a valid https:// or http:// tunnel URL from Colab.");
+      return;
+    }
+    setColabUrl(clean);
+    setAppliedColabUrl(clean);
+    try {
+      localStorage.setItem("bisig_colab_url", clean);
+    } catch {}
+    toast.success("Vision endpoint URL updated.");
+  };
 
   const stopTracking = () => {
     if (animationFrameRef.current) {
@@ -594,17 +636,46 @@ export default function SignToText({
 
                 {useLlm && (
                   <div>
-                    <label className="bsg-label" htmlFor="colab-url-input">
-                      Colab Vision Server URL
-                    </label>
-                    <input
-                      id="colab-url-input"
-                      type="text"
-                      className="input"
-                      placeholder="https://your-tunnel-url.loca.lt"
-                      value={colabUrl}
-                      onChange={(e) => setColabUrl(e.target.value)}
-                    />
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <label className="bsg-label" htmlFor="colab-url-input" style={{ marginBottom: 0 }}>
+                        Colab Vision Server URL
+                      </label>
+                      {visionConfigured && (
+                        <span className="mono" style={{ fontSize: 10, color: "var(--green-ink)" }}>
+                          Endpoint active
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="colab-url-input"
+                        type="url"
+                        className="input"
+                        placeholder="https://xxxx.trycloudflare.com"
+                        value={colabUrl}
+                        onChange={(e) => setColabUrl(e.target.value)}
+                        onBlur={() => {
+                          const clean = colabUrl.trim().replace(/\/+$/, "");
+                          if (clean && /^https?:\/\/.+/.test(clean) && clean !== appliedColabUrl) {
+                            applyColabUrl();
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            applyColabUrl();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={applyColabUrl}
+                        style={{ flexShrink: 0 }}
+                      >
+                        Apply
+                      </button>
+                    </div>
                   </div>
                 )}
 
