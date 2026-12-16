@@ -5,22 +5,22 @@ import { TiltCard } from "./TiltCard";
 
 const ARCHITECTURE_LAYERS = [
   {
-    title: "Pose Tracking",
-    stack: "React · TypeScript · MediaPipe",
+    title: "3D Avatar & Pose Tracking",
+    stack: "Three.js 98-Bone IK · MediaPipe · Canvas",
     detail:
-      "Tracks body, hand, and facial landmarks directly in your browser and animates sign sequences cleanly on canvas.",
+      "Tracks 543 body, hand, and face landmarks directly in your browser and animates sign sequences across an interactive Three.js 3D Avatar and 30 FPS HTML5 Canvas.",
   },
   {
-    title: "Sign Translation",
-    stack: "FastAPI · Mixed & Pure Lookup",
+    title: "Sign Translation & Pose Studio",
+    stack: "FastAPI · Blending · 3D/2D Sign Editor",
     detail:
-      "Resolves FSL and ASL vocabulary terms and blends transitions between consecutive signs so movements flow naturally.",
+      "Resolves FSL and ASL vocabulary plus Studio overrides, blends transitions cleanly, and lets volunteers author or refine multi-frame signs as FSL or ASL.",
   },
   {
     title: "Vision Recognition",
-    stack: "Vision-Language · WebSocket",
+    stack: "Qwen2.5-VL / Qwen2-VL · WebSocket",
     detail:
-      "Detects active signing from webcam movement and decodes sign sequences into real-time text transcripts.",
+      "Filters idle pauses via independent left/right wrist spread gating and decodes active signing sequences over WebSockets into real-time text transcripts.",
   },
 ];
 
@@ -47,6 +47,9 @@ const ResearchPage: React.FC = () => (
           <a href="/public.pdf" target="_blank" rel="noopener noreferrer" className="btn btn-primary">
             <FileText size={15} aria-hidden="true" /> Read thesis paper
           </a>
+          <a href="/CHAPTER%201-5%20BISIG.docx" download className="btn btn-outline">
+            <FileText size={15} aria-hidden="true" /> Manuscript (DOCX)
+          </a>
           <a
             href="https://huggingface.co/datasets/Golgrax/bisig-fsl-dataset"
             target="_blank"
@@ -71,7 +74,7 @@ const ResearchPage: React.FC = () => (
           Why bidirectional localization matters
         </h2>
         <p style={{ fontSize: "var(--text-sm)", color: "var(--fg-muted)", lineHeight: 1.6, marginBottom: 16 }}>
-          Most existing sign language systems focus exclusively on American Sign Language and handle only one direction (recognition or production). BISIG unifies both directions for Filipino Sign Language (FSL) in standard web browsers.
+          Most existing sign language systems focus exclusively on American Sign Language and handle only one direction (recognition or production). BISIG unifies both directions, an interactive 3D Avatar signer, and a Pose Studio for Filipino Sign Language (FSL) in standard web browsers.
         </p>
         <div
           style={{
@@ -95,7 +98,7 @@ const ResearchPage: React.FC = () => (
               9,814
             </div>
             <div style={{ fontSize: "var(--text-xs)", color: "var(--fg-muted)" }}>
-              Indexed FSL signs in repository corpus
+              Indexed FSL signs (9,737 verified + Studio overrides)
             </div>
           </div>
         </div>
