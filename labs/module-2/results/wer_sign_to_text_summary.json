@@ -1,0 +1,128 @@
+{
+  "timestamp_utc": "2026-12-19T01:58:17.261510+00:00",
+  "ws_endpoint": "ws://127.0.0.1:8000/ws/match",
+  "vision_model": "Qwen/Qwen2.5-VL-7B-Instruct",
+  "anti_ocr_protocol": "FSL bottom 10% watermark cropped; ASL PocketSign bottom 20% caption + top-left logo masked",
+  "fsl_holdout": {
+    "clips_evaluated": 20,
+    "reference_words_N": 24,
+    "S": 20,
+    "D": 4,
+    "I": 0,
+    "strict_wer_pct": 100.0,
+    "exact_match_count": 0,
+    "exact_match_rate_pct": 0.0,
+    "semantic_match_count": 0,
+    "semantic_match_rate_pct": 0.0,
+    "e2e_vision_rtt": {
+      "count": 20,
+      "mean_ms": 5497.82,
+      "median_ms": 5322.57,
+      "sd_ms": 2068.95,
+      "p95_ms": 8927.05,
+      "min_ms": 2424.64,
+      "max_ms": 9136.09
+    },
+    "ws_local_ingest_29frames": {
+      "count": 20,
+      "mean_ms": 9.49,
+      "median_ms": 9.2,
+      "sd_ms": 1.22,
+      "p95_ms": 11.3,
+      "min_ms": 7.73,
+      "max_ms": 12.22
+    }
+  },
+  "asl_holdout": {
+    "clips_evaluated": 8,
+    "reference_words_N": 8,
+    "S": 8,
+    "D": 0,
+    "I": 1,
+    "strict_wer_pct": 112.5,
+    "exact_match_count": 0,
+    "exact_match_rate_pct": 0.0,
+    "semantic_match_count": 0,
+    "semantic_match_rate_pct": 0.0,
+    "e2e_vision_rtt": {
+      "count": 8,
+      "mean_ms": 3895.65,
+      "median_ms": 2936.91,
+      "sd_ms": 1926.93,
+      "p95_ms": 7010.06,
+      "min_ms": 2611.77,
+      "max_ms": 7018.83
+    },
+    "ws_local_ingest_29frames": {
+      "count": 8,
+      "mean_ms": 8.5,
+      "median_ms": 8.63,
+      "sd_ms": 0.96,
+      "p95_ms": 9.51,
+      "min_ms": 6.88,
+      "max_ms": 9.63
+    }
+  },
+  "combined_holdout": {
+    "clips_evaluated": 28,
+    "reference_words_N": 32,
+    "S": 28,
+    "D": 4,
+    "I": 1,
+    "strict_wer_pct": 103.12,
+    "exact_match_count": 0,
+    "exact_match_rate_pct": 0.0,
+    "semantic_match_count": 0,
+    "semantic_match_rate_pct": 0.0,
+    "e2e_vision_rtt": {
+      "count": 28,
+      "mean_ms": 5040.06,
+      "median_ms": 5058.4,
+      "sd_ms": 2125.6,
+      "p95_ms": 8622.2,
+      "min_ms": 2424.64,
+      "max_ms": 9136.09
+    },
+    "ws_local_ingest_29frames": {
+      "count": 28,
+      "mean_ms": 9.21,
+      "median_ms": 9.16,
+      "sd_ms": 1.23,
+      "p95_ms": 11.18,
+      "min_ms": 6.88,
+      "max_ms": 12.22
+    }
+  },
+  "gpu_vs_network_probes": [
+    {
+      "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+      "gpu_mem_mb": 15824.2,
+      "total_http_ms": 2410.97,
+      "gpu_inference_ms": 2364.9,
+      "network_tunnel_overhead_ms": 46.07,
+      "raw_output": "ANALYSIS: Right hand moves from left to right, palm facing down.\n\nSIGN: KAYA",
+      "cohort": "Holdout FSL Clip Benchmark",
+      "expected": "hello"
+    },
+    {
+      "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+      "gpu_mem_mb": 15824.2,
+      "total_http_ms": 7035.93,
+      "gpu_inference_ms": 7000.6,
+      "network_tunnel_overhead_ms": 35.33,
+      "raw_output": "ANALYSIS: Both hands form \"A\" shape, palms facing each other. Hands move up and down in front of chest.\n\nSIGN: KAYPAKAPAKAT\n\nANALYSIS: Both hands form \"A\" shape, palms facing outwards. Hands move up and down in front of chest.\n\nSIGN: KAYPAKAPAKAT\n\nANALYSIS: Both hands form \"A\" shape, palms facing each other. Hands move up and down in front of chest",
+      "cohort": "Holdout FSL Clip Benchmark",
+      "expected": "thank you"
+    },
+    {
+      "model": "Qwen/Qwen2.5-VL-7B-Instruct",
+      "gpu_mem_mb": 15832.3,
+      "total_http_ms": 2601.46,
+      "gpu_inference_ms": 2567.1,
+      "network_tunnel_overhead_ms": 34.36,
+      "raw_output": "ANALYSIS: Right hand in \"5\" shape, palm facing left; head slightly tilted to right.\n\nSIGN: STOP",
+      "cohort": "Holdout ASL Clip Benchmark",
+      "expected": "hello"
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+category,text,lang,mode,format,http_status,tokens_or_frames,payload_kb,cold_first_run_ms,warm_direct_mean_ms,warm_direct_min_ms,warm_direct_max_ms,warm_gateway_mean_ms,warm_gateway_min_ms,warm_gateway_max_ms
+FSL Single Word,hello,fsl,pure,video,200,1,0.24,57.25,1.85,1.68,2.18,2.42,1.96,3.33
+FSL Single Word,hello,fsl,pure,full_skeleton,200,31,581.51,2570.09,238.85,233.14,249.68,230.02,228.15,231.35
+FSL Single Word,thank you,fsl,pure,video,200,1,0.26,13.72,1.98,1.86,2.16,2.4,2.27,2.61
+FSL Single Word,thank you,fsl,pure,full_skeleton,200,56,1076.93,3254.54,437.16,428.84,446.69,430.59,419.25,440.39
+FSL Single Word,sorry,fsl,pure,video,200,1,0.24,15.02,1.83,1.62,2.25,1.97,1.93,2.0
+FSL Single Word,sorry,fsl,pure,full_skeleton,200,62,1164.56,3620.08,470.49,453.82,491.46,465.73,458.86,477.61
+FSL Single Word,mother,fsl,pure,video,200,1,0.25,13.79,1.88,1.75,2.07,2.03,1.91,2.12
+FSL Single Word,mother,fsl,pure,full_skeleton,200,61,1145.49,3623.31,463.75,454.81,478.29,468.95,459.18,475.89
+FSL Single Word,father,fsl,pure,video,200,1,0.25,17.21,1.93,1.81,2.09,2.04,1.92,2.18
+FSL Single Word,father,fsl,pure,full_skeleton,200,63,1182.26,3604.14,479.27,468.58,496.26,492.34,472.25,517.7
+FSL Single Word,hospital,fsl,pure,video,200,1,0.25,18.34,1.72,1.57,1.99,2.01,1.92,2.14
+FSL Single Word,hospital,fsl,pure,full_skeleton,200,99,1856.4,5521.36,798.21,740.27,894.75,879.93,780.29,955.64
+FSL Single Word,water,fsl,pure,video,200,1,0.24,14.86,2.53,2.43,2.69,2.31,2.21,2.51
+FSL Single Word,water,fsl,pure,full_skeleton,200,42,788.27,2545.75,315.5,309.35,321.93,327.6,314.2,335.24
+FSL Single Word,doctor,fsl,pure,video,200,1,0.25,13.05,1.75,1.68,1.81,1.97,1.9,2.02
+FSL Single Word,doctor,fsl,pure,full_skeleton,200,68,1317.28,3860.63,569.2,550.19,595.22,516.54,506.38,528.43
+FSL Multi-Word Phrase,hello friend,fsl,mixed,video,200,2,0.44,591.38,2.03,1.92,2.19,2.24,2.17,2.29
+FSL Multi-Word Phrase,hello friend,fsl,mixed,full_skeleton,200,101,2054.31,3762.67,800.27,794.77,808.64,809.63,782.11,842.56
+FSL Multi-Word Phrase,thank you mother,fsl,mixed,video,200,2,0.46,520.33,2.54,2.33,2.87,2.51,2.22,2.84
+FSL Multi-Word Phrase,thank you mother,fsl,mixed,full_skeleton,200,132,2630.56,1022.04,1049.97,1013.71,1079.42,1062.56,1027.91,1080.75
+FSL Multi-Word Phrase,good morning doctor,fsl,mixed,video,200,2,0.47,532.91,2.12,1.93,2.4,2.31,2.2,2.46
+FSL Multi-Word Phrase,good morning doctor,fsl,mixed,full_skeleton,200,131,2654.66,3721.04,1036.02,1027.0,1046.7,1071.64,1048.45,1098.19
+FSL Multi-Word Phrase,please help,fsl,mixed,video,200,2,0.43,542.45,2.04,1.85,2.38,2.25,2.23,2.26
+FSL Multi-Word Phrase,please help,fsl,mixed,full_skeleton,200,132,2599.91,6912.29,1050.49,1028.48,1061.55,1021.72,1018.05,1028.37
+FSL Multi-Word Phrase,food water,fsl,mixed,video,200,2,0.43,531.54,2.09,1.95,2.32,2.29,2.2,2.34
+FSL Multi-Word Phrase,food water,fsl,mixed,full_skeleton,200,116,2299.39,3874.72,924.84,890.99,986.76,902.83,887.58,928.08
+ASL / Mixed Mode,hello,asl,pure,video,200,1,0.26,911.78,1.79,1.57,2.15,1.94,1.86,2.06
+ASL / Mixed Mode,hello,asl,pure,full_skeleton,200,57,1068.72,3231.14,429.14,420.23,442.03,459.13,424.22,503.34
+ASL / Mixed Mode,family,asl,pure,video,200,1,0.26,821.94,1.78,1.67,2.02,1.94,1.87,2.03
+ASL / Mixed Mode,family,asl,pure,full_skeleton,200,81,1554.71,4345.9,635.54,621.16,644.86,615.83,609.16,625.34
+ASL / Mixed Mode,school,asl,pure,video,200,6,1.2,1335.21,2.09,1.9,2.37,2.18,2.13,2.22
+ASL / Mixed Mode,school,asl,pure,full_skeleton,200,404,8335.64,11700.73,3283.87,3280.92,3285.7,3308.13,3252.41,3343.96
+ASL / Mixed Mode,help,asl,pure,video,200,1,0.25,839.02,1.86,1.51,2.46,1.89,1.86,1.97
+ASL / Mixed Mode,help,asl,pure,full_skeleton,200,115,2192.19,6144.11,902.9,879.67,941.22,893.24,877.18,905.4
+Fingerspelling Fallback,bisig,fsl,mixed,video,200,5,0.92,530.83,1.94,1.82,2.14,2.14,2.1,2.18
+Fingerspelling Fallback,bisig,fsl,mixed,full_skeleton,200,280,5739.17,7889.21,2179.76,2152.39,2230.42,2192.14,2157.22,2243.32
+Fingerspelling Fallback,pup,fsl,mixed,video,200,1,0.23,17.44,1.87,1.62,2.22,2.02,1.95,2.1
+Fingerspelling Fallback,pup,fsl,mixed,full_skeleton,200,48,898.39,3014.12,359.74,349.29,373.76,375.66,352.23,414.52
+Fingerspelling Fallback,xyz,asl,pure,video,200,3,0.62,1191.33,2.08,1.67,2.28,2.04,2.0,2.1
+Fingerspelling Fallback,xyz,asl,pure,full_skeleton,200,140,2929.55,4517.01,1131.93,1103.13,1154.19,1144.68,1123.27,1181.52
