@@ -1,0 +1,29 @@
+cohort,lang,category,expected,predicted,candidate_raw,N,S,D,I,clip_wer_pct,exact_match,semantic_match,ws_ingest_29frames_ms,e2e_vision_rtt_ms,source_clip,anti_ocr_cropped
+Holdout FSL Clip Benchmark,fsl,Greetings,hello,kaya,kaya,1,1,0,0,100.0,False,False,7.97,2424.64,videos/hello (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,General,thank you,kaypakapakat,kaypakapakat,2,1,1,0,100.0,False,False,11.06,7081.76,videos/thank you (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,Greetings,sorry,kahit,kahit,1,1,0,0,100.0,False,False,7.73,4664.83,videos/sorry.mp4,False
+Holdout FSL Clip Benchmark,fsl,General,please,kahit,kahit,1,1,0,0,100.0,False,False,8.53,7030.36,videos/please (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,General,yes,kaya,kaya,1,1,0,0,100.0,False,False,8.96,4917.53,videos/yes (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,General,no,kahit,kahit,1,1,0,0,100.0,False,False,11.25,5199.28,videos/no.mp4,False
+Holdout FSL Clip Benchmark,fsl,Greetings,goodbye,kahit,kahit,1,1,0,0,100.0,False,False,8.39,4911.18,videos/goodbye.mp4,False
+Holdout FSL Clip Benchmark,fsl,General,i love you,kahit,kahit,3,1,2,0,100.0,False,False,9.09,6098.25,videos/I love you (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,Family,mother,kahit,kahit,1,1,0,0,100.0,False,False,8.89,8076.48,videos/mother.mp4,False
+Holdout FSL Clip Benchmark,fsl,Family,father,tingnan,tingnan,1,1,0,0,100.0,False,False,9.92,2542.32,videos/father.mp4,False
+Holdout FSL Clip Benchmark,fsl,Family,family,kaya,kaya,1,1,0,0,100.0,False,False,9.19,5362.04,videos/family.mp4,False
+Holdout FSL Clip Benchmark,fsl,People,friend,kahit,kahit,1,1,0,0,100.0,False,False,12.22,3016.31,videos/friend (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,General,help,kaya,kaya,1,1,0,0,100.0,False,False,10.4,5283.11,videos/help.mp4,False
+Holdout FSL Clip Benchmark,fsl,Food,water,kaypakapat,kaypakapat,1,1,0,0,100.0,False,False,9.73,8916.05,videos/water.mp4,False
+Holdout FSL Clip Benchmark,fsl,Food,eat,kaya,kaya,1,1,0,0,100.0,False,False,10.16,5550.48,videos/eat (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,Food,drink,kaypakapat,kaypakapat,1,1,0,0,100.0,False,False,8.19,9136.09,videos/drink.mp4,False
+Holdout FSL Clip Benchmark,fsl,Casual,sleep,kaya,kaya,1,1,0,0,100.0,False,False,10.47,2454.25,videos/sleep (Variant A).mp4,False
+Holdout FSL Clip Benchmark,fsl,General,stop,kaypakapakatulog,kaypakapakatulog,1,1,0,0,100.0,False,False,8.12,3287.6,videos/stop.mp4,False
+Holdout FSL Clip Benchmark,fsl,General,book,kaypakapakat,kaypakapakat,1,1,0,0,100.0,False,False,9.2,7006.6,videos/book.mp4,False
+Holdout FSL Clip Benchmark,fsl,Greetings,good morning,kaypakapakat,kaypakapakat,2,1,1,0,100.0,False,False,10.38,6997.29,videos/good morning.mp4,False
+Holdout ASL Clip Benchmark,asl,Greetings,hello,stop,stop,1,1,0,0,100.0,False,False,9.24,2611.77,hello.mp4,True
+Holdout ASL Clip Benchmark,asl,Greetings,please,shoulder,shoulder,1,1,0,0,100.0,False,False,9.28,2793.18,please.mp4,True
+Holdout ASL Clip Benchmark,asl,Family,mother,circles,circles,1,1,0,0,100.0,False,False,9.13,2967.37,mother.mp4,True
+Holdout ASL Clip Benchmark,asl,Family,father,stop,stop,1,1,0,0,100.0,False,False,9.63,3156.68,father.mp4,True
+Holdout ASL Clip Benchmark,asl,Family,family,fingerspelling sales,fingerspelling sales,1,1,0,1,200.0,False,False,8.0,7018.83,family.mp4,True
+Holdout ASL Clip Benchmark,asl,General,help,good,good,1,1,0,0,100.0,False,False,8.13,2906.46,help.mp4,True
+Holdout ASL Clip Benchmark,asl,Food,drink,sigh,sigh,1,1,0,0,100.0,False,False,6.88,2717.16,drink.mp4,True
+Holdout ASL Clip Benchmark,asl,General,stop,fingerspelling,fingerspelling,1,1,0,0,100.0,False,False,7.69,6993.76,stop.mp4,True

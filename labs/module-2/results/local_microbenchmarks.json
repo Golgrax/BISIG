@@ -1,0 +1,138 @@
+{
+  "timestamp_utc": "2026-12-19T02:01:17.623865+00:00",
+  "corpus_audit": {
+    "total_fsl_entries": 9814,
+    "categories_count": 11,
+    "single_token_entries": 5134,
+    "multi_word_entries": 4680,
+    "variant_entries": 4034,
+    "verified_signs_count": 9737,
+    "starter_dictionary_count": 15,
+    "tracked_missing_asl_count": 3393,
+    "category_distribution": [
+      {
+        "category": "General",
+        "entries": 9006,
+        "share_pct": 91.77
+      },
+      {
+        "category": "Greetings",
+        "entries": 221,
+        "share_pct": 2.25
+      },
+      {
+        "category": "People",
+        "entries": 131,
+        "share_pct": 1.33
+      },
+      {
+        "category": "Food",
+        "entries": 96,
+        "share_pct": 0.98
+      },
+      {
+        "category": "Numbers",
+        "entries": 77,
+        "share_pct": 0.78
+      },
+      {
+        "category": "Places",
+        "entries": 71,
+        "share_pct": 0.72
+      },
+      {
+        "category": "Casual",
+        "entries": 58,
+        "share_pct": 0.59
+      },
+      {
+        "category": "Time",
+        "entries": 58,
+        "share_pct": 0.59
+      },
+      {
+        "category": "Family",
+        "entries": 39,
+        "share_pct": 0.4
+      },
+      {
+        "category": "Fun",
+        "entries": 33,
+        "share_pct": 0.34
+      },
+      {
+        "category": "Medical",
+        "entries": 24,
+        "share_pct": 0.24
+      }
+    ]
+  },
+  "build_checks": {
+    "bisig_scanner": {
+      "returncode": 0,
+      "elapsed_ms": 887.1,
+      "summary_lines": [
+        "Directories Scanned : 35",
+        "Files Scanned       : 150",
+        "Lines of Code (LoC) : 620910",
+        "Compilation Status  : 150 / 150 Passed",
+        "Syntax Errors       : 0",
+        "Build Health        : CLEAN (100.0% passing)"
+      ]
+    },
+    "typescript_check": {
+      "returncode": 0,
+      "elapsed_ms": 8343.69,
+      "diagnostics": ""
+    }
+  },
+  "microbenchmarks": {
+    "landmark_count_per_frame": 553,
+    "fsl_json_load": {
+      "count": 10,
+      "mean_ms": 10.075,
+      "median_ms": 9.624,
+      "sd_ms": 1.577,
+      "p95_ms": 12.709,
+      "min_ms": 8.903,
+      "max_ms": 14.285
+    },
+    "normalized_token_lookup_10k": {
+      "queries": 10000,
+      "hits": 10000,
+      "total_ms": 21.639,
+      "per_query_ms": 0.002164
+    },
+    "linear_interpolation_rest_15": {
+      "count": 100,
+      "mean_ms": 4.563,
+      "median_ms": 4.219,
+      "sd_ms": 1.206,
+      "p95_ms": 7.906,
+      "min_ms": 3.909,
+      "max_ms": 9.756
+    },
+    "linear_interpolation_ws_20": {
+      "count": 100,
+      "mean_ms": 6.28,
+      "median_ms": 5.821,
+      "sd_ms": 1.739,
+      "p95_ms": 10.901,
+      "min_ms": 5.297,
+      "max_ms": 14.694
+    },
+    "wrist_anchoring_fallback": {
+      "passed": true,
+      "synthesized_points_per_hand": 21,
+      "frames_verified": 15
+    },
+    "wrist_spread_motion_gate_2k": {
+      "total_checks": 2000,
+      "total_ms": 111.138,
+      "per_check_ms": 0.0556,
+      "idle_rejected_rate_pct": 100.0,
+      "active_detected_rate_pct": 100.0,
+      "threshold_normalized": 0.04
+    }
+  }
+}
