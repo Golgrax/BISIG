@@ -1,0 +1,172 @@
+{
+  "timestamp_utc": "2026-12-19T02:01:17.623865+00:00",
+  "text_to_sign_video_warm_direct": {
+    "count": 20,
+    "mean_ms": 1.985,
+    "median_ms": 1.935,
+    "sd_ms": 0.224,
+    "p95_ms": 2.53,
+    "min_ms": 1.72,
+    "max_ms": 2.54
+  },
+  "text_to_sign_video_warm_gateway": {
+    "count": 20,
+    "mean_ms": 2.145,
+    "median_ms": 2.09,
+    "sd_ms": 0.185,
+    "p95_ms": 2.425,
+    "min_ms": 1.89,
+    "max_ms": 2.51
+  },
+  "text_to_sign_full_skeleton_warm_direct": {
+    "count": 20,
+    "mean_ms": 877.845,
+    "median_ms": 716.875,
+    "sd_ms": 714.029,
+    "p95_ms": 2234.966,
+    "min_ms": 238.85,
+    "max_ms": 3283.87
+  },
+  "text_to_sign_full_skeleton_warm_gateway": {
+    "count": 20,
+    "mean_ms": 883.445,
+    "median_ms": 712.73,
+    "sd_ms": 719.538,
+    "p95_ms": 2247.94,
+    "min_ms": 230.02,
+    "max_ms": 3308.13
+  },
+  "websocket_translate_streaming": {
+    "count": 10,
+    "mean_ms": 203.503,
+    "median_ms": 138.0,
+    "sd_ms": 193.732,
+    "p95_ms": 501.47,
+    "min_ms": 96.71,
+    "max_ms": 747.71
+  },
+  "services_and_auth": {
+    "service_health": {
+      "backend_api_8000": {
+        "url": "http://127.0.0.1:8000/health",
+        "status": 200,
+        "latency_ms": 3.69
+      },
+      "sign_to_text_8005": {
+        "url": "http://127.0.0.1:8005/health",
+        "status": 200,
+        "latency_ms": 3.33
+      },
+      "go_gateway_8080": {
+        "url": "http://127.0.0.1:8080/vm-api/health",
+        "status": 200,
+        "latency_ms": 3.82
+      },
+      "auth_express_3001": {
+        "url": "http://127.0.0.1:3001/api/auth/capabilities",
+        "status": 200,
+        "latency_ms": 4.1
+      },
+      "frontend_vite_5173": {
+        "url": "http://127.0.0.1:5173/",
+        "status": 200,
+        "latency_ms": 8.06
+      }
+    },
+    "api_latency": {
+      "captcha_gen_3001": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 2.353,
+        "median_ms": 2.16,
+        "sd_ms": 0.542,
+        "p95_ms": 3.239,
+        "min_ms": 1.894,
+        "max_ms": 3.767
+      },
+      "verified_signs_3001": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 7.606,
+        "median_ms": 7.443,
+        "sd_ms": 0.437,
+        "p95_ms": 8.379,
+        "min_ms": 7.252,
+        "max_ms": 8.711
+      },
+      "interpreters_3001": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 1.54,
+        "median_ms": 1.464,
+        "sd_ms": 0.3,
+        "p95_ms": 2.018,
+        "min_ms": 1.299,
+        "max_ms": 2.331
+      },
+      "establishments_3001": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 1.566,
+        "median_ms": 1.542,
+        "sd_ms": 0.181,
+        "p95_ms": 1.839,
+        "min_ms": 1.372,
+        "max_ms": 1.863
+      },
+      "verified_signs_via_gateway_8080": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 8.048,
+        "median_ms": 7.876,
+        "sd_ms": 0.442,
+        "p95_ms": 8.759,
+        "min_ms": 7.623,
+        "max_ms": 8.883
+      },
+      "fsl_metadata_via_gateway_8080": {
+        "ok_count": 10,
+        "count": 10,
+        "mean_ms": 1.933,
+        "median_ms": 1.631,
+        "sd_ms": 1.001,
+        "p95_ms": 3.381,
+        "min_ms": 1.531,
+        "max_ms": 4.778
+      }
+    },
+    "concurrent_20_gateway_sqlite_reads": {
+      "requests": 20,
+      "ok_200": 20,
+      "errors": 0,
+      "count": 20,
+      "mean_ms": 82.161,
+      "median_ms": 80.518,
+      "sd_ms": 39.464,
+      "p95_ms": 139.168,
+      "min_ms": 20.699,
+      "max_ms": 144.2
+    },
+    "bcrypt_cost10_benchmark": {
+      "cost": 10,
+      "hash": {
+        "count": 5,
+        "mean_ms": 80.533,
+        "median_ms": 78.71,
+        "sd_ms": 4.132,
+        "p95_ms": 86.084,
+        "min_ms": 78.621,
+        "max_ms": 87.923
+      },
+      "verify": {
+        "count": 5,
+        "mean_ms": 82.032,
+        "median_ms": 82.552,
+        "sd_ms": 2.739,
+        "p95_ms": 84.909,
+        "min_ms": 79.047,
+        "max_ms": 85.117
+      }
+    }
+  }
+}

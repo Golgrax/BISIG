@@ -1,0 +1,5 @@
+profile,frames,resolution,max_tokens,avg_payload_kb,mean_gpu_ms,mean_total_e2e_ms,min_total_e2e_ms,max_total_e2e_ms
+"Baseline (12f, 320x240, max_tok=100, CoT)",12,320x240,100,58.68,3356.6,3516.14,2897.42,3855.42
+"Compact Output (12f, 320x240, max_tok=16)",12,320x240,16,58.68,1350.33,1386.95,1383.81,1390.54
+"Mobile Balanced (6f, 224x168, max_tok=16)",6,224x168,16,17.59,801.6,829.81,821.48,837.08
+"Ultra-Light (4f, 224x168, max_tok=16)",4,224x168,16,11.63,620.9,653.17,624.41,696.05
