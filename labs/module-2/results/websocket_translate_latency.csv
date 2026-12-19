@@ -1,0 +1,11 @@
+word,lang,mode,response_type,frames_returned,payload_kb,latency_ms
+hello,fsl,mixed,frames,51,1340.92,96.71
+thank you,fsl,mixed,frames,76,1810.48,129.16
+sorry,fsl,pure,frames,82,1898.41,135.69
+mother,fsl,pure,frames,81,1879.54,134.81
+father,fsl,pure,frames,83,1917.8,140.31
+hospital,fsl,pure,frames,119,2591.21,200.51
+water,fsl,pure,frames,62,1526.05,112.18
+doctor,fsl,pure,frames,88,2051.86,150.94
+family,asl,pure,frames,101,2289.81,187.01
+school,asl,pure,frames,424,9098.04,747.71
